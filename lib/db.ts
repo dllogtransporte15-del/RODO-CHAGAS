@@ -456,10 +456,18 @@ export const toShipment = (row: any): Shipment => {
   const rawHistory = row.history || [];
   const metaLog = rawHistory.find((h: any) => h.id === 'meta_shipment_extra');
   let driverFreightModality = row.driver_freight_modality || undefined;
+  let freightPricingType = row.freight_pricing_type || undefined;
+  let fixedCompanyFreight = row.fixed_company_freight !== undefined && row.fixed_company_freight !== null
+    ? Number(row.fixed_company_freight)
+    : undefined;
+  let paymentAccountType = row.payment_account_type || undefined;
   if (metaLog) {
     try {
       const parsed = typeof metaLog.description === 'string' ? JSON.parse(metaLog.description) : metaLog.description;
       if (parsed?.driverFreightModality) driverFreightModality = parsed.driverFreightModality;
+      if (parsed?.freightPricingType) freightPricingType = parsed.freightPricingType;
+      if (parsed?.fixedCompanyFreight !== undefined) fixedCompanyFreight = Number(parsed.fixedCompanyFreight);
+      if (parsed?.paymentAccountType) paymentAccountType = parsed.paymentAccountType;
     } catch {}
   }
   return {
@@ -494,6 +502,9 @@ export const toShipment = (row: any): Shipment => {
   companyFreightRateSnapshot: row.company_freight_rate_snapshot !== null ? Number(row.company_freight_rate_snapshot) : undefined,
   driverFreightRateSnapshot: row.driver_freight_rate_snapshot !== null ? Number(row.driver_freight_rate_snapshot) : undefined,
   driverFreightModality,
+  freightPricingType,
+  fixedCompanyFreight,
+  paymentAccountType,
   route: row.route,
   cancellationReason: row.cancellation_reason,
   driverReferences: Array.isArray(row.driver_references) ? row.driver_references.join('\n') : (row.driver_references || ''),
@@ -510,13 +521,16 @@ export const toShipment = (row: any): Shipment => {
 
 const fromShipment = (s: Shipment) => {
   const rawHistory = [...(s.history || [])].filter(h => h.id !== 'meta_shipment_extra');
-  if (s.driverFreightModality) {
+  if (s.driverFreightModality || s.freightPricingType || s.fixedCompanyFreight !== undefined || s.paymentAccountType) {
     rawHistory.push({
       id: 'meta_shipment_extra',
       userId: 'system',
       timestamp: s.createdAt || new Date().toISOString(),
       description: JSON.stringify({
         driverFreightModality: s.driverFreightModality,
+        freightPricingType: s.freightPricingType,
+        fixedCompanyFreight: s.fixedCompanyFreight,
+        paymentAccountType: s.paymentAccountType,
       }),
     });
   }

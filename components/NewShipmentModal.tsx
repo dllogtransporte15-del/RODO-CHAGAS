@@ -39,6 +39,7 @@ const NewShipmentModal: React.FC<NewShipmentModalProps> = ({ isOpen, onClose, on
   const [vehicleSetType, setVehicleSetType] = useState<VehicleSetType | ''>('');
   const [vehicleBodyType, setVehicleBodyType] = useState<VehicleBodyType | ''>('');
   const [bankDetails, setBankDetails] = useState('');
+  const [paymentAccountType, setPaymentAccountType] = useState<'fretebras' | 'padrao'>('padrao');
   const [vehicleTag, setVehicleTag] = useState('');
   const [filesToAttach, setFilesToAttach] = useState<File[]>([]);
   const [driverReferences, setDriverReferences] = useState('');
@@ -436,6 +437,7 @@ const NewShipmentModal: React.FC<NewShipmentModalProps> = ({ isOpen, onClose, on
         vehicleSetType: vehicleSetType || undefined,
         vehicleBodyType: vehicleBodyType || undefined,
         bankDetails: bankDetails || undefined,
+        paymentAccountType,
         vehicleTag: vehicleTag || undefined,
         filesToAttach: filesToAttach.length > 0 ? filesToAttach : undefined,
         driverReferences: driverReferences || undefined,
@@ -764,12 +766,36 @@ const NewShipmentModal: React.FC<NewShipmentModalProps> = ({ isOpen, onClose, on
             
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Dados Bancários</label>
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">Dados Bancários & Tipo de Conta</label>
+                  <div className="grid grid-cols-2 gap-2 mb-2">
+                    <button
+                      type="button"
+                      onClick={() => setPaymentAccountType('padrao')}
+                      className={`py-1.5 px-3 rounded-lg border text-xs font-bold transition-all ${
+                        paymentAccountType === 'padrao'
+                          ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                          : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-300 dark:border-gray-600 hover:border-blue-400'
+                      }`}
+                    >
+                      🏦 Conta Padrão
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentAccountType('fretebras')}
+                      className={`py-1.5 px-3 rounded-lg border text-xs font-bold transition-all ${
+                        paymentAccountType === 'fretebras'
+                          ? 'bg-orange-500 text-white border-orange-500 shadow-sm'
+                          : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-300 dark:border-gray-600 hover:border-orange-400'
+                      }`}
+                    >
+                      ⚡ PIX Fretebras
+                    </button>
+                  </div>
                   <textarea 
                     value={bankDetails} 
                     onChange={(e) => setBankDetails(e.target.value)} 
-                    placeholder="Banco, Agência, Conta, PIX, etc." 
-                    className="mt-1 p-2 w-full border rounded dark:bg-gray-700 dark:border-gray-600 resize-y" 
+                    placeholder={paymentAccountType === 'fretebras' ? 'Chave PIX / dados da conta Fretebras...' : 'Banco, Agência, Conta, PIX, etc.'} 
+                    className="p-2 w-full border rounded dark:bg-gray-700 dark:border-gray-600 resize-y" 
                     rows={2} 
                     required
                   />

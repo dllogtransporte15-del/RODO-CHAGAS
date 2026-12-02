@@ -4,6 +4,7 @@ import { ShipmentStatus, UserProfile, CargoStatus } from '../../types';
 import { DollarSignIcon } from '../icons/DollarSignIcon';
 import { StayRecord } from '../../utils/toolStorage';
 import { resolveShipmentRequesterId } from '../../utils/shipperUtils';
+import { getShipmentCompanyTotal, isShipmentFixedFreight } from '../../utils/freightPricing';
 import { 
   Briefcase, 
   ChevronDown, 
@@ -316,10 +317,13 @@ const SupervisorReport: React.FC<SupervisorReportProps> = ({ shipments, cargos, 
         .reduce((sum, stay) => sum + (stay.approvedValue || 0), 0);
 
       const tonnage = shipment.shipmentTonnage || 0;
-      const companyVal = grossRate * tonnage;
-      const driverVal = driverRate * tonnage;
+      const isFixed = isShipmentFixedFreight(shipment, cargo);
+      const companyVal = getShipmentCompanyTotal(shipment, cargo);
+      const driverVal = isFixed
+        ? (Number(shipment.driverFreightValue) || (driverRate * tonnage))
+        : (driverRate * tonnage);
       const netRevenue = companyVal + demurrageRevenue;
-      const netProfit = ((grossRate - driverRate - commissionRate) * tonnage) + demurrageProfit;
+      const netProfit = companyVal - driverVal - (commissionRate * tonnage) + demurrageProfit;
 
       // -------------------------------------------------------------
       // 1. REGRA DO SUPERVISOR RESPONSÁVEL DA CARGA (3,0% s/ Lucro)
@@ -730,6 +734,80 @@ const SupervisorReport: React.FC<SupervisorReportProps> = ({ shipments, cargos, 
     }
     return null;
   }, [selectedUserId, filteredStats]);
+
+  // Ranking de pagamentos por embarcador (PIX Fretebras vs Conta Bancária Padrão)
+  const paymentRankingStats = useMemo(() => {
+    const map = new Map<string, {
+      operatorId: string;
+      name: string;
+      profile: string;
+      fretebrasCount: number;
+      padraoCount: number;
+      uninformedCount: number;
+      totalCount: number;
+    }>();
+
+    let totalFretebras = 0;
+    let totalPadrao = 0;
+    let totalUninformed = 0;
+
+    shipments.forEach(shipment => {
+      if (shipment.status === ShipmentStatus.Cancelado) return;
+      const opId = resolveShipmentRequesterId(shipment, users) || shipment.embarcadorId || shipment.createdById || 'desconhecido';
+      if (isRestricted && !allowedTeamIds.has(opId)) return;
+      if (selectedUserId !== 'all' && opId !== selectedUserId) return;
+
+      const opUser = usersMap.get(opId);
+      const name = opUser?.name || 'Operador não identificado';
+      const profile = opUser?.profile || 'Operador';
+
+      if (searchTerm.trim() !== '') {
+        const q = searchTerm.toLowerCase();
+        if (!name.toLowerCase().includes(q) && !profile.toLowerCase().includes(q)) return;
+      }
+
+      if (!map.has(opId)) {
+        map.set(opId, {
+          operatorId: opId,
+          name,
+          profile,
+          fretebrasCount: 0,
+          padraoCount: 0,
+          uninformedCount: 0,
+          totalCount: 0,
+        });
+      }
+
+      const entry = map.get(opId)!;
+      entry.totalCount += 1;
+
+      if (shipment.paymentAccountType === 'fretebras') {
+        entry.fretebrasCount += 1;
+        totalFretebras += 1;
+      } else if (shipment.paymentAccountType === 'padrao') {
+        entry.padraoCount += 1;
+        totalPadrao += 1;
+      } else {
+        entry.uninformedCount += 1;
+        totalUninformed += 1;
+      }
+    });
+
+    const ranked = Array.from(map.values()).sort(
+      (a, b) =>
+        b.fretebrasCount - a.fretebrasCount ||
+        b.padraoCount - a.padraoCount ||
+        b.totalCount - a.totalCount
+    );
+
+    return {
+      ranked,
+      totalFretebras,
+      totalPadrao,
+      totalUninformed,
+      totalAll: totalFretebras + totalPadrao + totalUninformed,
+    };
+  }, [shipments, users, usersMap, isRestricted, allowedTeamIds, selectedUserId, searchTerm]);
 
   return (
     <div className="space-y-5 w-full">
@@ -1462,6 +1540,111 @@ const SupervisorReport: React.FC<SupervisorReportProps> = ({ shipments, cargos, 
           })}
         </div>
       )}
+
+      {/* RANKING DE PAGAMENTOS: PIX FRETEBRAS VS CONTA PADRÃO */}
+      <div className="bg-white/95 dark:bg-gray-800/95 rounded-2xl border border-gray-200/70 dark:border-gray-700/70 shadow-sm overflow-hidden">
+        <div className="p-4 sm:p-5 border-b border-gray-100 dark:border-gray-700/70 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-black text-gray-900 dark:text-white flex items-center gap-2">
+              <span>⚡ Ranking de Pagamentos: PIX Fretebras vs Conta Padrão</span>
+            </h3>
+            <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+              Quantidade de embarques (não cancelados) por modalidade de conta bancária, ordenado do maior para o menor em PIX Fretebras.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="px-3 py-1.5 rounded-xl bg-orange-500/15 border border-orange-500/30 text-xs font-bold text-orange-600 dark:text-orange-400 tabular-nums">
+              ⚡ PIX Fretebras: {paymentRankingStats.totalFretebras}
+            </div>
+            <div className="px-3 py-1.5 rounded-xl bg-blue-500/15 border border-blue-500/30 text-xs font-bold text-blue-600 dark:text-blue-400 tabular-nums">
+              🏦 Conta Padrão: {paymentRankingStats.totalPadrao}
+            </div>
+            {paymentRankingStats.totalUninformed > 0 && (
+              <div className="px-3 py-1.5 rounded-xl bg-gray-100 dark:bg-gray-700/70 border border-gray-200 dark:border-gray-600 text-xs font-semibold text-gray-600 dark:text-gray-300 tabular-nums">
+                Não informado: {paymentRankingStats.totalUninformed}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-gray-50/80 dark:bg-gray-900/50 text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 border-b border-gray-100 dark:border-gray-700">
+                <th className="py-3 px-4 w-14 text-center">Rank</th>
+                <th className="py-3 px-4">Embarcador</th>
+                <th className="py-3 px-4 text-center">Perfil</th>
+                <th className="py-3 px-4 text-right text-orange-600 dark:text-orange-400">PIX Fretebras</th>
+                <th className="py-3 px-4 text-right text-blue-600 dark:text-blue-400">Conta Padrão</th>
+                <th className="py-3 px-4 text-right">Não Informado</th>
+                <th className="py-3 px-4 text-right">Total</th>
+                <th className="py-3 px-4 min-w-[160px]">Proporção (Fretebras vs Padrão)</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-100 dark:divide-gray-700/60 text-xs">
+              {paymentRankingStats.ranked.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="py-8 text-center text-gray-400">
+                    Nenhum embarque encontrado para o filtro atual.
+                  </td>
+                </tr>
+              ) : (
+                paymentRankingStats.ranked.map((row, index) => {
+                  const fretebrasPct = row.totalCount > 0 ? (row.fretebrasCount / row.totalCount) * 100 : 0;
+                  const padraoPct = row.totalCount > 0 ? (row.padraoCount / row.totalCount) * 100 : 0;
+                  return (
+                    <tr key={row.operatorId} className="hover:bg-gray-50/70 dark:hover:bg-gray-700/30 transition-colors">
+                      <td className="py-3 px-4 text-center font-black tabular-nums">
+                        <span className={`inline-flex items-center justify-center w-6 h-6 rounded-full text-[11px] ${
+                          index === 0 ? 'bg-amber-400/20 text-amber-500 border border-amber-400/40' :
+                          index === 1 ? 'bg-slate-300/20 text-slate-400 border border-slate-400/40' :
+                          index === 2 ? 'bg-orange-400/20 text-orange-400 border border-orange-400/40' :
+                          'text-gray-400'
+                        }`}>
+                          #{index + 1}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 font-bold text-gray-900 dark:text-white">{row.name}</td>
+                      <td className="py-3 px-4 text-center">
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${getProfileBadgeColor(row.profile)}`}>
+                          {row.profile}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-right font-extrabold text-orange-600 dark:text-orange-400 tabular-nums">
+                        {row.fretebrasCount} <span className="text-[10px] font-semibold text-gray-400">({fretebrasPct.toFixed(0)}%)</span>
+                      </td>
+                      <td className="py-3 px-4 text-right font-extrabold text-blue-600 dark:text-blue-400 tabular-nums">
+                        {row.padraoCount} <span className="text-[10px] font-semibold text-gray-400">({padraoPct.toFixed(0)}%)</span>
+                      </td>
+                      <td className="py-3 px-4 text-right text-gray-400 tabular-nums">{row.uninformedCount}</td>
+                      <td className="py-3 px-4 text-right font-bold text-gray-800 dark:text-gray-200 tabular-nums">{row.totalCount}</td>
+                      <td className="py-3 px-4">
+                        <div className="w-full h-2.5 rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden flex">
+                          {fretebrasPct > 0 && (
+                            <div
+                              className="bg-orange-500 h-full transition-all duration-300"
+                              style={{ width: `${fretebrasPct}%` }}
+                              title={`PIX Fretebras: ${row.fretebrasCount} (${fretebrasPct.toFixed(1)}%)`}
+                            />
+                          )}
+                          {padraoPct > 0 && (
+                            <div
+                              className="bg-blue-500 h-full transition-all duration-300"
+                              style={{ width: `${padraoPct}%` }}
+                              title={`Conta Padrão: ${row.padraoCount} (${padraoPct.toFixed(1)}%)`}
+                            />
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
 
       {/* MODAL EXPLICATIVO DA REGRA */}
       {showRuleModal && (

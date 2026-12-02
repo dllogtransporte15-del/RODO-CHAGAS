@@ -345,6 +345,7 @@ const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
             }}
             onSave={handleSavePrice}
             shipment={selectedShipment}
+            cargo={cargos.find(c => c.id === selectedShipment.cargoId)}
             currentUser={currentUser}
         />
       )}

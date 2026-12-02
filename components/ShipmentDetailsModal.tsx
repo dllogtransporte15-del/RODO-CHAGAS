@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import type { Shipment, Cargo, User, Client, Product, Vehicle } from '../types';
-import { UserProfile, ShipmentStatus, VehicleSetType, VehicleBodyType } from '../types';
+import { UserProfile, ShipmentStatus, VehicleSetType, VehicleBodyType, FreightPricingType } from '../types';
 import { generateLoadingOrderPDF } from '../utils/pdfGenerator';
 import { FileTextIcon, Trash2 } from 'lucide-react';
 import { getToolStaysByShipment, StayRecord } from '../utils/toolStorage';
 import { getShipmentAttachmentUrl } from '../lib/db';
 import { autoFormatInput } from '../utils/formatters';
 import { getShipmentRequesterUser } from '../utils/shipperUtils';
+import { isShipmentFixedFreight, getShipmentCompanyTotal } from '../utils/freightPricing';
 
 interface ShipmentDetailsModalProps {
   isOpen: boolean;
@@ -14,7 +15,7 @@ interface ShipmentDetailsModalProps {
   shipment: Shipment | null;
   cargo: Cargo | undefined;
   currentUser?: User | null;
-  onUpdatePrice?: (shipmentId: string, data: { newTotal: number, newRate?: number, newCompanyRate?: number }) => void;
+  onUpdatePrice?: (shipmentId: string, data: { newTotal: number, newRate?: number, newCompanyRate?: number, freightPricingType?: FreightPricingType, fixedCompanyFreight?: number }) => void;
   onUpdateShipmentData?: (shipmentId: string, data: Partial<Shipment>) => void;
   onAddAttachments?: (shipmentId: string, files: File[]) => Promise<void>;
   onDeleteAttachment?: (shipmentId: string, url: string) => Promise<void>;
@@ -37,8 +38,11 @@ const ShipmentDetailsModal: React.FC<ShipmentDetailsModalProps> = ({
 }) => {
 
   const [isEditing, setIsEditing] = useState(false);
+  const [editPricingType, setEditPricingType] = useState<FreightPricingType>(FreightPricingType.PorTonelada);
   const [editRate, setEditRate] = useState<number>(0);
+  const [editDriverTotal, setEditDriverTotal] = useState<number>(0);
   const [editCompanyRate, setEditCompanyRate] = useState<number>(0);
+  const [editFixedCompany, setEditFixedCompany] = useState<number>(0);
   const [isEditingData, setIsEditingData] = useState(false);
   const [editedData, setEditedData] = useState<Partial<Shipment>>({});
   const [filesToAttach, setFilesToAttach] = useState<File[]>([]);
@@ -65,8 +69,21 @@ const ShipmentDetailsModal: React.FC<ShipmentDetailsModalProps> = ({
   );
 
   const handleStartEdit = () => {
-    setEditRate(shipment.driverFreightRateSnapshot || (shipment.driverFreightValue / (shipment.shipmentTonnage || 1)));
-    setEditCompanyRate(shipment.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0);
+    const isFixed = isShipmentFixedFreight(shipment, cargo);
+    const tonnage = Number(shipment.shipmentTonnage) || 0;
+    const totalDriv = Number(shipment.driverFreightValue) || 0;
+    const rateDriv = shipment.driverFreightRateSnapshot || (tonnage > 0 ? totalDriv / tonnage : 0);
+    const compRate = Number(shipment.companyFreightRateSnapshot ?? cargo?.companyFreightValuePerTon ?? 0);
+    const compFixed = Number(
+      shipment.fixedCompanyFreight ??
+      (isFixed ? (shipment.companyFreightRateSnapshot ?? cargo?.fixedCompanyFreight ?? compRate) : compRate * tonnage)
+    );
+
+    setEditPricingType(isFixed ? FreightPricingType.FreteFechado : FreightPricingType.PorTonelada);
+    setEditRate(rateDriv);
+    setEditDriverTotal(totalDriv);
+    setEditCompanyRate(compRate);
+    setEditFixedCompany(compFixed);
     setIsEditing(true);
   };
 
@@ -74,13 +91,31 @@ const ShipmentDetailsModal: React.FC<ShipmentDetailsModalProps> = ({
   const embarcador = getShipmentRequesterUser(shipment, users);
   const product = products.find(p => p.id === cargo?.productId);
 
+  const handleEditModeSwitch = (nextMode: FreightPricingType) => {
+    if (nextMode === editPricingType) return;
+    const tonnage = Number(shipment.shipmentTonnage) || 0;
+    if (nextMode === FreightPricingType.FreteFechado) {
+      setEditDriverTotal(Number((editDriverTotal || editRate * tonnage).toFixed(2)));
+      setEditFixedCompany(Number((editFixedCompany || editCompanyRate * (tonnage > 0 ? tonnage : 1)).toFixed(2)));
+    } else if (tonnage > 0) {
+      setEditRate(Number((editDriverTotal / tonnage).toFixed(2)));
+      setEditCompanyRate(Number((editFixedCompany / tonnage).toFixed(2)));
+    }
+    setEditPricingType(nextMode);
+  };
+
   const handleSave = () => {
     if (onUpdatePrice) {
-      const newTotal = editRate * shipment.shipmentTonnage;
+      const isFixed = editPricingType === FreightPricingType.FreteFechado;
+      const tonnage = Number(shipment.shipmentTonnage) || 0;
+      const newTotal = isFixed ? editDriverTotal : editRate * tonnage;
+      const newRate = isFixed ? (tonnage > 0 ? editDriverTotal / tonnage : editDriverTotal) : editRate;
       onUpdatePrice(shipment.id, {
         newTotal,
-        newRate: editRate,
-        newCompanyRate: editCompanyRate
+        newRate,
+        newCompanyRate: isFixed ? editFixedCompany : editCompanyRate,
+        freightPricingType: editPricingType,
+        fixedCompanyFreight: isFixed ? editFixedCompany : undefined,
       });
       setIsEditing(false);
     }
@@ -100,6 +135,7 @@ const ShipmentDetailsModal: React.FC<ShipmentDetailsModalProps> = ({
       vehicleBodyType: shipment.vehicleBodyType || mainVehicle?.bodyType,
       shipmentTonnage: shipment.shipmentTonnage,
       bankDetails: shipment.bankDetails,
+      paymentAccountType: shipment.paymentAccountType || 'padrao',
       driverReferences: shipment.driverReferences,
       ownerContact: shipment.ownerContact,
       anttOwnerIdentifier: shipment.anttOwnerIdentifier,
@@ -333,32 +369,113 @@ const ShipmentDetailsModal: React.FC<ShipmentDetailsModalProps> = ({
                 {isEditing ? (
                     <>
                         <div className="space-y-4 p-4 bg-gray-50 dark:bg-gray-700/50 rounded-lg border dark:border-gray-600 md:col-span-2">
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Taxa Motorista (R$ / Ton)</label>
-                                    <input 
-                                        type="number" 
-                                        step="0.01"
-                                        value={editRate}
-                                        onChange={(e) => setEditRate(Number(e.target.value))}
-                                        className="w-full p-2 text-sm border rounded dark:bg-gray-800 dark:border-gray-600 dark:text-white"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Frete Empresa (R$ / Ton)</label>
-                                    <input 
-                                        type="number" 
-                                        step="0.01"
-                                        value={editCompanyRate}
-                                        onChange={(e) => setEditCompanyRate(Number(e.target.value))}
-                                        className="w-full p-2 text-sm border rounded dark:bg-gray-800 dark:border-gray-600 dark:text-white"
-                                    />
-                                </div>
+                            {/* Modalidade de Cálculo */}
+                            <div>
+                              <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-1.5">
+                                Modalidade de Cálculo
+                              </label>
+                              <div className="grid grid-cols-2 gap-2 p-1 rounded-lg bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600">
+                                <button
+                                  type="button"
+                                  onClick={() => handleEditModeSwitch(FreightPricingType.PorTonelada)}
+                                  className={`py-1.5 px-2.5 rounded-md text-xs font-bold transition-all ${
+                                    editPricingType !== FreightPricingType.FreteFechado
+                                      ? 'bg-primary text-white shadow-xs'
+                                      : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
+                                  }`}
+                                >
+                                  ⚖️ Por Tonelada (R$/ton)
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleEditModeSwitch(FreightPricingType.FreteFechado)}
+                                  className={`py-1.5 px-2.5 rounded-md text-xs font-bold transition-all ${
+                                    editPricingType === FreightPricingType.FreteFechado
+                                      ? 'bg-amber-500 text-white shadow-xs'
+                                      : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
+                                  }`}
+                                >
+                                  🔒 Frete Fechado (Valor Total)
+                                </button>
+                              </div>
                             </div>
-                            <div className="flex justify-between items-center pt-2 border-t dark:border-gray-600 mt-2">
-                                <div className="text-sm">
-                                    <span className="text-gray-500">Novo Total: </span>
-                                    <span className="font-bold text-green-600 dark:text-green-400">{formatCurrency(editRate * shipment.shipmentTonnage)}</span>
+
+                            {editPricingType === FreightPricingType.FreteFechado ? (
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                  <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">
+                                    Frete Motorista Fechado (R$ Total)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    value={editDriverTotal}
+                                    onChange={(e) => setEditDriverTotal(Number(e.target.value))}
+                                    className="w-full p-2 text-sm font-bold border border-amber-400/50 rounded dark:bg-gray-800 dark:text-white"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">
+                                    Frete Empresa Fechado (R$ Total)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    value={editFixedCompany}
+                                    onChange={(e) => setEditFixedCompany(Number(e.target.value))}
+                                    className="w-full p-2 text-sm font-bold border border-blue-400/50 rounded dark:bg-gray-800 dark:text-white"
+                                  />
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                  <div>
+                                      <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Taxa Motorista (R$ / Ton)</label>
+                                      <input 
+                                          type="number" 
+                                          step="0.01"
+                                          value={editRate}
+                                          onChange={(e) => setEditRate(Number(e.target.value))}
+                                          className="w-full p-2 text-sm border rounded dark:bg-gray-800 dark:border-gray-600 dark:text-white"
+                                      />
+                                  </div>
+                                  <div>
+                                      <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Frete Empresa (R$ / Ton)</label>
+                                      <input 
+                                          type="number" 
+                                          step="0.01"
+                                          value={editCompanyRate}
+                                          onChange={(e) => setEditCompanyRate(Number(e.target.value))}
+                                          className="w-full p-2 text-sm border rounded dark:bg-gray-800 dark:border-gray-600 dark:text-white"
+                                      />
+                                  </div>
+                              </div>
+                            )}
+
+                            <div className="flex flex-wrap justify-between items-center gap-2 pt-2 border-t dark:border-gray-600 mt-2">
+                                <div className="text-xs sm:text-sm space-x-3">
+                                    <span>
+                                      <span className="text-gray-500">Motorista: </span>
+                                      <span className="font-bold text-green-600 dark:text-green-400">
+                                        {formatCurrency(editPricingType === FreightPricingType.FreteFechado ? editDriverTotal : editRate * shipment.shipmentTonnage)}
+                                      </span>
+                                    </span>
+                                    <span>
+                                      <span className="text-gray-500">Empresa: </span>
+                                      <span className="font-bold text-blue-600 dark:text-blue-400">
+                                        {formatCurrency(editPricingType === FreightPricingType.FreteFechado ? editFixedCompany : editCompanyRate * shipment.shipmentTonnage)}
+                                      </span>
+                                    </span>
+                                    <span>
+                                      <span className="text-gray-500">Lucro: </span>
+                                      <span className="font-bold text-primary dark:text-blue-300">
+                                        {formatCurrency(
+                                          editPricingType === FreightPricingType.FreteFechado
+                                            ? (editFixedCompany - editDriverTotal)
+                                            : ((editCompanyRate - editRate) * shipment.shipmentTonnage)
+                                        )}
+                                      </span>
+                                    </span>
                                 </div>
                                 <div className="flex gap-2">
                                     <button onClick={() => setIsEditing(false)} className="px-3 py-1.5 text-xs font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600 rounded">Cancelar</button>
@@ -400,9 +517,15 @@ const ShipmentDetailsModal: React.FC<ShipmentDetailsModalProps> = ({
                         
                         {currentUser?.profile !== UserProfile.Embarcador && currentUser?.profile !== UserProfile.Motorista && (
                             <DetailItem label="Frete Empresa (Foto)">
-                                <p className="text-sm font-bold text-primary dark:text-blue-400">
-                                    {formatCurrency(shipment.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0)} /ton
-                                </p>
+                                {isShipmentFixedFreight(shipment, cargo) ? (
+                                    <p className="text-sm font-bold text-amber-600 dark:text-amber-400">
+                                        {formatCurrency(getShipmentCompanyTotal(shipment, cargo))} <span className="text-xs font-semibold">(Fechado)</span>
+                                    </p>
+                                ) : (
+                                    <p className="text-sm font-bold text-primary dark:text-blue-400">
+                                        {formatCurrency(shipment.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0)} /ton
+                                    </p>
+                                )}
                             </DetailItem>
                         )}
                         
@@ -481,7 +604,7 @@ const ShipmentDetailsModal: React.FC<ShipmentDetailsModalProps> = ({
                                 <DetailItem label="Lucro Operacional do Embarque (Margem + Estadias)">
                                     <p className="text-lg font-bold text-primary dark:text-blue-400">
                                         {formatCurrency(
-                                            ((shipment.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0) * shipment.shipmentTonnage) 
+                                            getShipmentCompanyTotal(shipment, cargo)
                                             - shipment.driverFreightValue 
                                             - ((cargo?.salespersonCommissionPerTon || 0) * shipment.shipmentTonnage)
                                             + (shipmentStays.reduce((acc, stay) => acc + (stay.approvedValue || 0), 0) - shipmentStays.reduce((acc, stay) => acc + (stay.driverPaidValue || 0), 0))
@@ -494,14 +617,49 @@ const ShipmentDetailsModal: React.FC<ShipmentDetailsModalProps> = ({
                         <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">
                             <DetailItem label="Dados Bancários">
                                 {isEditingData ? (
-                                    <textarea 
-                                        className="w-full mt-1 p-2 text-sm border rounded dark:bg-gray-700 dark:border-gray-600 dark:text-white min-h-[80px]"
-                                        value={editedData.bankDetails || ''}
-                                        onChange={e => setEditedData({...editedData, bankDetails: e.target.value})}
-                                        placeholder="Informe os dados bancários..."
-                                    />
+                                    <div className="space-y-2 mt-1">
+                                        <div className="grid grid-cols-2 gap-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => setEditedData({...editedData, paymentAccountType: 'padrao'})}
+                                                className={`py-1.5 px-2.5 rounded-lg border text-xs font-bold transition-all ${
+                                                    (editedData.paymentAccountType || 'padrao') === 'padrao'
+                                                        ? 'bg-blue-600 text-white border-blue-600'
+                                                        : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-300 dark:border-gray-600'
+                                                }`}
+                                            >
+                                                🏦 Conta Padrão
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setEditedData({...editedData, paymentAccountType: 'fretebras'})}
+                                                className={`py-1.5 px-2.5 rounded-lg border text-xs font-bold transition-all ${
+                                                    editedData.paymentAccountType === 'fretebras'
+                                                        ? 'bg-orange-500 text-white border-orange-500'
+                                                        : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-300 dark:border-gray-600'
+                                                }`}
+                                            >
+                                                ⚡ PIX Fretebras
+                                            </button>
+                                        </div>
+                                        <textarea 
+                                            className="w-full p-2 text-sm border rounded dark:bg-gray-700 dark:border-gray-600 dark:text-white min-h-[80px]"
+                                            value={editedData.bankDetails || ''}
+                                            onChange={e => setEditedData({...editedData, bankDetails: e.target.value})}
+                                            placeholder="Informe os dados bancários..."
+                                        />
+                                    </div>
                                 ) : (
-                                    <div className="mt-1 p-3 bg-gray-50 dark:bg-gray-900/50 rounded-md border dark:border-gray-700">
+                                    <div className="mt-1 p-3 bg-gray-50 dark:bg-gray-900/50 rounded-md border dark:border-gray-700 space-y-2">
+                                        {shipment.paymentAccountType && (
+                                            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                                                shipment.paymentAccountType === 'fretebras'
+                                                    ? 'bg-orange-500/15 text-orange-600 dark:text-orange-400 border border-orange-500/30'
+                                                    : 'bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30'
+                                            }`}>
+                                                {shipment.paymentAccountType === 'fretebras' ? '⚡ Conta Fretebras (PIX Fretebras)' : '🏦 Conta Bancária Padrão'}
+                                            </span>
+                                        )}
                                         <p className="text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap">
                                             {shipment.bankDetails || <span className="text-gray-400 italic">Não informados</span>}
                                         </p>

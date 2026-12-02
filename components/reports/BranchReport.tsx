@@ -3,6 +3,7 @@ import type { Shipment, Cargo, Branch, User } from '../../types';
 import { ShipmentStatus, UserProfile } from '../../types';
 import { Building2, TrendingUp, DollarSign, Package, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import type { StayRecord } from '../../utils/toolStorage';
+import { getShipmentCompanyTotal, isShipmentFixedFreight } from '../../utils/freightPricing';
 
 interface BranchReportProps {
   shipments: Shipment[];
@@ -66,6 +67,7 @@ const BranchReport: React.FC<BranchReportProps> = ({ shipments, cargos, branches
       const driverRate = s.driverFreightRateSnapshot || cargo.driverFreightValuePerTon;
       const commissionRate = cargo.salespersonCommissionPerTon || 0;
       const tonnage = s.shipmentTonnage || 0;
+      const isFixed = isShipmentFixedFreight(s, cargo);
       
       const demurrageRevenue = stays
           .filter(stay => stay.shipmentId === s.id)
@@ -76,10 +78,10 @@ const BranchReport: React.FC<BranchReportProps> = ({ shipments, cargos, branches
           .reduce((sum, stay) => sum + (stay.driverPaidValue || 0), 0);
           
       // Faturamento Líquido Efetivado
-      const faturamentoLiquidoEfetivado = (grossRate * tonnage) + demurrageRevenue;
+      const faturamentoLiquidoEfetivado = getShipmentCompanyTotal(s, cargo) + demurrageRevenue;
 
       // Custo Total Realizado/Efetivado do Frete e Motorista
-      const custoRealizadoMotorista = (driverRate * tonnage) + demurragePaidToDriver;
+      const custoRealizadoMotorista = (isFixed ? (Number(s.driverFreightValue) || (driverRate * tonnage)) : (driverRate * tonnage)) + demurragePaidToDriver;
 
       // Despesas Operacionais Efetivadas (Comissões operacionais/comerciais)
       const despesasOperacionaisEfetivadas = (commissionRate * tonnage);

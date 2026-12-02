@@ -363,6 +363,9 @@ export interface Shipment {
   companyFreightRateSnapshot?: number;
   driverFreightRateSnapshot?: number;
   driverFreightModality?: DriverFreightModality;
+  freightPricingType?: FreightPricingType;
+  fixedCompanyFreight?: number;
+  paymentAccountType?: 'fretebras' | 'padrao';
   route?: string;
   cancellationReason?: string;
   driverReferences?: string;

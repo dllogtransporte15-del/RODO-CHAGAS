@@ -1207,6 +1207,7 @@ const App: React.FC = () => {
       scheduledDate: data.scheduledDate,
       scheduledTime: data.scheduledTime,
       bankDetails: data.bankDetails,
+      paymentAccountType: data.paymentAccountType,
       documents: Object.keys(documentsUrlMap).length > 0 ? documentsUrlMap : undefined,
       history: [createHistoryLogLocal(historyMsg)],
       createdAt: new Date().toISOString(),
@@ -1831,8 +1832,10 @@ const App: React.FC = () => {
             }
         }
 
-        if (cargo?.freightPricingType === FreightPricingType.FreteFechado) {
-            updatedDriverFreight = cargo.fixedDriverFreight || shipmentToUpdate.driverFreightValue;
+        const isFixed = shipmentToUpdate.freightPricingType === FreightPricingType.FreteFechado ||
+          (!shipmentToUpdate.freightPricingType && cargo?.freightPricingType === FreightPricingType.FreteFechado);
+        if (isFixed) {
+            updatedDriverFreight = shipmentToUpdate.driverFreightValue || cargo?.fixedDriverFreight || 0;
         } else {
             const rateToUse = shipmentToUpdate.driverFreightRateSnapshot || cargo?.driverFreightValuePerTon || 0;
             updatedDriverFreight = rateToUse * newTonnage;
@@ -1861,7 +1864,10 @@ const App: React.FC = () => {
     }
   };
 
-  const handleUpdateShipmentPrice = async (shipmentId: string, data: { newTotal: number, newRate?: number, newCompanyRate?: number }) => {
+  const handleUpdateShipmentPrice = async (
+    shipmentId: string,
+    data: { newTotal: number, newRate?: number, newCompanyRate?: number, freightPricingType?: FreightPricingType, fixedCompanyFreight?: number }
+  ) => {
     const shipmentToUpdate = shipments.find(s => s.id === shipmentId);
     if (!shipmentToUpdate) return;
 
@@ -1871,6 +1877,18 @@ const App: React.FC = () => {
 
     const updateObj: Partial<Shipment> = { driverFreightValue: data.newTotal };
     
+    if (data.freightPricingType) {
+      updateObj.freightPricingType = data.freightPricingType;
+      if (data.freightPricingType === FreightPricingType.FreteFechado) {
+        updateObj.fixedCompanyFreight = data.fixedCompanyFreight ?? data.newCompanyRate ?? shipmentToUpdate.fixedCompanyFreight;
+      } else {
+        updateObj.fixedCompanyFreight = undefined;
+      }
+      if (data.freightPricingType !== shipmentToUpdate.freightPricingType) {
+        historyMsgParts.push(`Modalidade alterada para "${data.freightPricingType}".`);
+      }
+    }
+
     if (data.newRate !== undefined) {
       const oldRateFormatted = (shipmentToUpdate.driverFreightRateSnapshot || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
       const newRateFormatted = data.newRate.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
