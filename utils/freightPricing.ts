@@ -1,12 +1,12 @@
 import { FreightPricingType } from '../types';
 import type { Cargo, Shipment } from '../types';
 
-export function isShipmentFixedFreight(shipment: Shipment, cargo?: Cargo): boolean {
+export function isShipmentFixedFreight(shipment: Shipment, cargo?: Cargo | null): boolean {
   const effectiveType = shipment.freightPricingType ?? cargo?.freightPricingType;
   return effectiveType === FreightPricingType.FreteFechado;
 }
 
-export function getShipmentCompanyTotal(shipment: Shipment, cargo?: Cargo): number {
+export function getShipmentCompanyTotal(shipment: Shipment, cargo?: Cargo | null): number {
   if (isShipmentFixedFreight(shipment, cargo)) {
     return Number(
       shipment.fixedCompanyFreight ??

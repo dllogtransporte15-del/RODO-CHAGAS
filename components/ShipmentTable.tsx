@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import type { Shipment, Cargo, User, Vehicle, Client, Product } from '../types';
-import { ShipmentStatus, UserProfile } from '../types';
+import { ShipmentStatus, UserProfile, FreightPricingType } from '../types';
 import { PaperclipIcon } from './icons/PaperclipIcon';
 import { DollarSignIcon } from './icons/DollarSignIcon';
 import { XIcon } from './icons/XIcon';
@@ -22,6 +22,7 @@ import MultiSelectDropdown from './MultiSelectDropdown';
 import ShipmentDetailsModal from './ShipmentDetailsModal';
 import { getShipmentRequesterUser } from '../utils/shipperUtils';
 import { hasDriverEffectiveShipment, hasVehicleEffectiveShipment } from '../utils';
+import { isShipmentFixedFreight, getShipmentCompanyTotal } from '../utils/freightPricing';
 
 interface ShipmentTableProps {
   shipments: Shipment[];
@@ -44,7 +45,7 @@ interface ShipmentTableProps {
   onDelete?: (shipmentId: string) => void;
   onRevertStatus?: (shipmentId: string) => void;
   canUserAdvanceStatus?: (shipment: Shipment) => { allowed: boolean; reason: string };
-  onUpdatePrice?: (shipmentId: string, data: { newTotal: number, newRate?: number, newCompanyRate?: number }) => void;
+  onUpdatePrice?: (shipmentId: string, data: { newTotal: number, newRate?: number, newCompanyRate?: number, freightPricingType?: FreightPricingType, fixedCompanyFreight?: number }) => void;
   onUpdateShipmentData?: (shipmentId: string, data: Partial<Shipment>) => void;
   onAddAttachments?: (shipmentId: string, files: File[]) => Promise<void>;
   onOpenEditScheduledDateTime?: (shipment: Shipment) => void;
@@ -268,6 +269,22 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, allShipments, 
       <span>{text}</span>
     </button>
   );
+
+  const getShipmentMarginInfo = (shipment: Shipment, cargo: Cargo | null | undefined, demurrageProfit = 0) => {
+    const companyTotal = getShipmentCompanyTotal(shipment, cargo);
+    const driverTotal = Number(shipment.driverFreightValue) || 0;
+    const commissionTotal = (cargo?.salespersonCommissionPerTon || 0) * (Number(shipment.shipmentTonnage) || 0);
+    const totalProfit = companyTotal - driverTotal - commissionTotal + demurrageProfit;
+    const marginPercent = companyTotal > 0 ? (totalProfit / companyTotal) * 100 : 0;
+
+    let colorClass = 'text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800';
+    if (marginPercent < 5) colorClass = 'text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/30';
+    else if (marginPercent < 6) colorClass = 'text-yellow-600 dark:text-yellow-400 bg-yellow-50 dark:bg-yellow-900/30';
+    else if (marginPercent < 7) colorClass = 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30';
+    else colorClass = 'text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-900/30';
+
+    return { marginPercent, colorClass };
+  };
 
   return (
     <div className="space-y-4">
@@ -525,11 +542,17 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, allShipments, 
                   </div>
 
                   <div>
-                    <div className="text-[10px] text-gray-400 uppercase font-bold">Frete / Ton</div>
+                    <div className="text-[10px] text-gray-400 uppercase font-bold">
+                      {isShipmentFixedFreight(shipment, cargo) ? 'Frete Fechado' : 'Frete / Ton'}
+                    </div>
                     <div className="font-bold dark:text-gray-200">
-                      {isClient 
-                        ? formatCurrency(cargo?.companyFreightValuePerTon || 0)
-                        : formatCurrency(shipment.driverFreightValue / (shipment.shipmentTonnage || 1))
+                      {isClient
+                        ? (isShipmentFixedFreight(shipment, cargo)
+                            ? formatCurrency(getShipmentCompanyTotal(shipment, cargo))
+                            : formatCurrency(cargo?.companyFreightValuePerTon || 0))
+                        : (isShipmentFixedFreight(shipment, cargo)
+                            ? formatCurrency(shipment.driverFreightValue)
+                            : formatCurrency(shipment.driverFreightValue / (shipment.shipmentTonnage || 1)))
                       }
                     </div>
                   </div>
@@ -541,31 +564,34 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, allShipments, 
                           <div className="flex items-center gap-1.5">
                             <span className="text-[9px] text-gray-500 font-bold">MTR:</span>
                             <span className="text-xs font-bold dark:text-white">
-                              {formatCurrency(shipment.driverFreightValue / (shipment.shipmentTonnage || 1))}
+                              {isShipmentFixedFreight(shipment, cargo) ? (
+                                <>
+                                  {formatCurrency(shipment.driverFreightValue)}{' '}
+                                  <span className="text-[9px] text-amber-600 dark:text-amber-400 font-semibold">(Fechado)</span>
+                                </>
+                              ) : (
+                                formatCurrency(shipment.driverFreightValue / (shipment.shipmentTonnage || 1))
+                              )}
                             </span>
                           </div>
                           <div className="flex items-center gap-1.5">
                             <span className="text-[9px] text-gray-500 font-bold">EMP:</span>
                             <span className="text-xs font-bold text-primary dark:text-blue-400">
-                              {formatCurrency(shipment.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0)}
+                              {isShipmentFixedFreight(shipment, cargo) ? (
+                                <>
+                                  {formatCurrency(getShipmentCompanyTotal(shipment, cargo))}{' '}
+                                  <span className="text-[9px] text-amber-600 dark:text-amber-400 font-semibold">(Fechado)</span>
+                                </>
+                              ) : (
+                                formatCurrency(shipment.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0)
+                              )}
                             </span>
                           </div>
                           <div className="flex items-center gap-1.5">
                             <span className="text-[9px] text-gray-500 font-bold">MARGEM:</span>
                             {(() => {
-                               const companyRate = shipment.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0;
-                               const driverRate = shipment.driverFreightValue / (shipment.shipmentTonnage || 1);
-                               const commissionRate = cargo?.salespersonCommissionPerTon || 0;
                                const demurrageProfit = stays.filter(s => s.shipmentId === shipment.id).reduce((sum, s) => sum + ((s.approvedValue || 0) - (s.driverPaidValue || 0)), 0);
-                               const perTonProfit = companyRate - driverRate - commissionRate + (demurrageProfit / (shipment.shipmentTonnage || 1));
-                               
-                               const marginPercent = companyRate > 0 ? (perTonProfit / companyRate) * 100 : 0;
-                               
-                               let colorClass = 'text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800';
-                               if (marginPercent < 5) colorClass = 'text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/30';
-                               else if (marginPercent < 6) colorClass = 'text-yellow-600 dark:text-yellow-400 bg-yellow-50 dark:bg-yellow-900/30';
-                               else if (marginPercent < 7) colorClass = 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30';
-                               else colorClass = 'text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-900/30';
+                               const { marginPercent, colorClass } = getShipmentMarginInfo(shipment, cargo, demurrageProfit);
 
                                return (
                                  <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${colorClass}`}>
@@ -636,7 +662,7 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, allShipments, 
                 {currentUser.profile !== UserProfile.Embarcador && currentUser.profile !== UserProfile.Cliente && currentUser.profile !== UserProfile.Motorista && (
                   <th scope="col" className="px-6 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 tracking-wider">Margem</th>
                 )}
-                <th scope="col" className="px-6 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 tracking-wider">Frete / Ton</th>
+                <th scope="col" className="px-6 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 tracking-wider">Frete</th>
                 <th scope="col" className="px-6 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 tracking-wider">Status Atual</th>
                 <th scope="col" className="px-6 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 tracking-wider">Data Programada</th>
                 {(!isClient || showActionsColumnForClient) && (
@@ -848,17 +874,7 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, allShipments, 
                     {currentUser.profile !== UserProfile.Embarcador && currentUser.profile !== UserProfile.Cliente && currentUser.profile !== UserProfile.Motorista && (
                       <td className="px-6 py-[11px] whitespace-nowrap text-sm">
                         {(() => {
-                          const companyRate = shipment.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0;
-                          const driverRate = shipment.driverFreightValue / (shipment.shipmentTonnage || 1);
-                          const commissionRate = cargo?.salespersonCommissionPerTon || 0;
-                          const perTonProfit = companyRate - driverRate - commissionRate;
-                          const marginPercent = companyRate > 0 ? (perTonProfit / companyRate) * 100 : 0;
-                          
-                          let colorClass = 'text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800';
-                          if (marginPercent < 5) colorClass = 'text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/30';
-                          else if (marginPercent < 6) colorClass = 'text-yellow-600 dark:text-yellow-400 bg-yellow-50 dark:bg-yellow-900/30';
-                          else if (marginPercent < 7) colorClass = 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30';
-                          else colorClass = 'text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-900/30';
+                          const { marginPercent, colorClass } = getShipmentMarginInfo(shipment, cargo);
 
                           return (
                             <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${colorClass}`}>
@@ -874,7 +890,14 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, allShipments, 
                           <div className="flex items-center gap-1.5">
                             <span className="text-[10px] text-gray-400 font-bold uppercase">Mtr:</span>
                             <span className="font-bold text-gray-900 dark:text-white">
-                              {formatCurrency(shipment.driverFreightValue / (shipment.shipmentTonnage || 1))}
+                              {isShipmentFixedFreight(shipment, cargo) ? (
+                                <>
+                                  {formatCurrency(shipment.driverFreightValue)}{' '}
+                                  <span className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold">(Fechado)</span>
+                                </>
+                              ) : (
+                                formatCurrency(shipment.driverFreightValue / (shipment.shipmentTonnage || 1))
+                              )}
                             </span>
                           </div>
                         )}
@@ -882,7 +905,14 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, allShipments, 
                           <div className="flex items-center gap-1.5">
                             <span className="text-[10px] text-gray-400 font-bold uppercase">Emp:</span>
                             <span className="font-medium text-primary dark:text-blue-400">
-                              {formatCurrency(shipment.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0)}
+                              {isShipmentFixedFreight(shipment, cargo) ? (
+                                <>
+                                  {formatCurrency(getShipmentCompanyTotal(shipment, cargo))}{' '}
+                                  <span className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold">(Fechado)</span>
+                                </>
+                              ) : (
+                                formatCurrency(shipment.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0)
+                              )}
                             </span>
                           </div>
                         )}

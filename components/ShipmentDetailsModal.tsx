@@ -490,13 +490,23 @@ const ShipmentDetailsModal: React.FC<ShipmentDetailsModalProps> = ({
                             <DetailItem label="Valor Frete Motorista">
                                 <p className="text-lg font-bold text-green-700 dark:text-green-400">
                                     {isEditingData 
-                                        ? formatCurrency((editedData.shipmentTonnage || 0) * (shipment.driverFreightRateSnapshot || (shipment.driverFreightValue / (shipment.shipmentTonnage || 1))))
+                                        ? formatCurrency(
+                                            isShipmentFixedFreight(shipment, cargo)
+                                              ? shipment.driverFreightValue
+                                              : (editedData.shipmentTonnage || 0) * (shipment.driverFreightRateSnapshot || (shipment.driverFreightValue / (shipment.shipmentTonnage || 1)))
+                                          )
                                         : formatCurrency(shipment.driverFreightValue)
                                     }
                                 </p>
-                                <span className="text-[10px] text-gray-500 font-normal">
-                                    ({formatCurrency(shipment.driverFreightRateSnapshot || (shipment.driverFreightValue / (shipment.shipmentTonnage || 1)))} /ton)
-                                </span>
+                                {isShipmentFixedFreight(shipment, cargo) ? (
+                                    <span className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold">
+                                        (Frete Fechado)
+                                    </span>
+                                ) : (
+                                    <span className="text-[10px] text-gray-500 font-normal">
+                                        ({formatCurrency(shipment.driverFreightRateSnapshot || (shipment.driverFreightValue / (shipment.shipmentTonnage || 1)))} /ton)
+                                    </span>
+                                )}
                             </DetailItem>
                         )}
                         <DetailItem label="Tonelagem">
