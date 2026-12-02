@@ -271,11 +271,15 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, allShipments, 
   );
 
   const getShipmentMarginInfo = (shipment: Shipment, cargo: Cargo | null | undefined, demurrageProfit = 0) => {
+    const isFixed = isShipmentFixedFreight(shipment, cargo);
     const companyTotal = getShipmentCompanyTotal(shipment, cargo);
+    const isVlrTonIcms = cargo?.freightPricingType === FreightPricingType.VlrTonIcms && !isFixed;
+    const icmsPct = (!isVlrTonIcms && cargo?.hasIcms) ? (Number(cargo.icmsPercentage) || 0) / 100 : 0;
+    const netCompanyTotal = companyTotal * (1 - icmsPct);
     const driverTotal = Number(shipment.driverFreightValue) || 0;
     const commissionTotal = (cargo?.salespersonCommissionPerTon || 0) * (Number(shipment.shipmentTonnage) || 0);
-    const totalProfit = companyTotal - driverTotal - commissionTotal + demurrageProfit;
-    const marginPercent = companyTotal > 0 ? (totalProfit / companyTotal) * 100 : 0;
+    const totalProfit = netCompanyTotal - driverTotal - commissionTotal + demurrageProfit;
+    const marginPercent = netCompanyTotal > 0 ? (totalProfit / netCompanyTotal) * 100 : 0;
 
     let colorClass = 'text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800';
     if (marginPercent < 5) colorClass = 'text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/30';
