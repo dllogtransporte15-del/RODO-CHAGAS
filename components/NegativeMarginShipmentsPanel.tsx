@@ -50,7 +50,7 @@ interface NegativeMarginShipmentsPanelProps {
   endDate: string;
   onUpdatePrice?: (
     shipmentId: string,
-    data: { newTotal: number; newRate?: number; newCompanyRate?: number; freightPricingType?: FreightPricingType; fixedCompanyFreight?: number }
+    data: { newTotal: number; newRate?: number; newCompanyRate?: number; freightPricingType?: FreightPricingType; fixedCompanyFreight?: number; correctionSource?: string }
   ) => Promise<void> | void;
 }
 
@@ -140,6 +140,7 @@ const NegativeMarginShipmentsPanel: React.FC<NegativeMarginShipmentsPanelProps> 
   const [isApplyingAll, setIsApplyingAll] = useState(false);
   const [needsApiKey, setNeedsApiKey] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState('');
+  const [showCorrectedReport, setShowCorrectedReport] = useState(false);
 
   const cargoMap = useMemo(() => new Map(cargos.map(c => [c.id, c])), [cargos]);
   const clientMap = useMemo(() => new Map(clients.map(c => [c.id, c])), [clients]);
@@ -254,6 +255,69 @@ const NegativeMarginShipmentsPanel: React.FC<NegativeMarginShipmentsPanelProps> 
     return zeroFreightWithCteRows.filter(r => cteResults[r.shipment.id]?.status === 'ready');
   }, [zeroFreightWithCteRows, cteResults]);
 
+  const cteCorrectedRows = useMemo(() => {
+    return shipments
+      .filter(s => {
+        if (s.status === ShipmentStatus.Cancelado) return false;
+        const dateKey = toDateKey(s.scheduledDate) || toDateKey(s.createdAt);
+        if (startDate && dateKey && dateKey < startDate) return false;
+        if (endDate && dateKey && dateKey > endDate) return false;
+
+        if (cteResults[s.id]?.status === 'applied') return true;
+        const hasCte = (s.documents?.['CT-e']?.length || 0) > 0;
+        const hasCteCorrectionLog = (s.history || []).some(h => {
+          const d = h.description || '';
+          const lower = d.toLowerCase();
+          const isMatch =
+            lower.includes('correção automática via ct-e') ||
+            lower.includes('via ct-e') ||
+            (hasCte && lower.includes('frete empresa alterado'));
+          if (!isMatch) return false;
+          const m = d.match(/Frete Empresa alterado de "([^"]+)" para "([^"]+)"/i);
+          if (m && m[1].trim() === m[2].trim()) return false;
+          return true;
+        });
+        return hasCteCorrectionLog;
+      })
+      .map(s => {
+        const cargo = cargoMap.get(s.cargoId);
+        const companyTotal = getShipmentCompanyTotal(s, cargo);
+        const driverTotal = Number(s.driverFreightValue) || 0;
+        const margin = companyTotal - driverTotal;
+        const tonnage = Number(s.shipmentTonnage) || 0;
+        const client = cargo ? clientMap.get(cargo.clientId) : undefined;
+        const clientName = client?.nomeFantasia || client?.razaoSocial || 'Cliente não informado';
+        const cargoDisplayId = cargo ? formatId(cargo.sequenceId, 'CRG') : s.cargoId || '—';
+        const correctionEntry = [...(s.history || [])]
+          .reverse()
+          .find(h => {
+            const d = (h.description || '').toLowerCase();
+            return d.includes('ct-e') || d.includes('frete empresa alterado');
+          });
+        const rawDesc = correctionEntry?.description || '';
+        const companyMatch = rawDesc.match(/Frete Empresa alterado de "[^"]+" para "[^"]+"\.?/i);
+        const companyRate = Number(s.companyFreightRateSnapshot ?? cargo?.companyFreightValuePerTon ?? 0);
+        const cleanCorrectionDetail = companyMatch
+          ? companyMatch[0]
+          : `Frete Empresa corrigido para ${formatBRL(companyRate)}/t (${formatBRL(companyTotal)} total).`;
+        return {
+          shipment: s,
+          cargo,
+          cargoDisplayId,
+          clientName,
+          routeLabel: cargo ? `${cargo.origin} → ${cargo.destination}` : '—',
+          dateKey: toDateKey(s.scheduledDate) || toDateKey(s.createdAt),
+          companyTotal,
+          driverTotal,
+          margin,
+          tonnage,
+          correctionTimestamp: correctionEntry?.timestamp,
+          correctionDetail: cleanCorrectionDetail,
+        };
+      })
+      .sort((a, b) => (b.correctionTimestamp || b.dateKey).localeCompare(a.correctionTimestamp || a.dateKey));
+  }, [shipments, startDate, endDate, cteResults, cargoMap, clientMap]);
+
   const errorCteCorrections = useMemo(() => {
     return zeroFreightWithCteRows.filter(r => cteResults[r.shipment.id]?.status === 'error');
   }, [zeroFreightWithCteRows, cteResults]);
@@ -323,6 +387,7 @@ const NegativeMarginShipmentsPanel: React.FC<NegativeMarginShipmentsPanelProps> 
       newRate: row.shipment.driverFreightRateSnapshot,
       newCompanyRate: res.data.valorPorTonelada,
       freightPricingType: FreightPricingType.PorTonelada,
+      correctionSource: 'Correção automática via CT-e',
     });
     setCteResults(prev => ({
       ...prev,
@@ -671,6 +736,133 @@ const NegativeMarginShipmentsPanel: React.FC<NegativeMarginShipmentsPanelProps> 
           )}
         </div>
       )}
+
+      {/* Corrected Shipments via CT-e Report */}
+      <div className="rounded-2xl bg-white/95 dark:bg-slate-900/80 backdrop-blur-md border border-emerald-200/80 dark:border-emerald-500/25 p-4 shadow-sm space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="p-2 rounded-xl bg-emerald-600/15 text-emerald-600 dark:text-emerald-400">
+              <CheckCircle2 className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-900 dark:text-white flex items-center gap-2">
+                Relatório de Embarques Corrigidos via CT-e
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                  {cteCorrectedRows.length} embarque(s)
+                </span>
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Embarques que tiveram os valores corrigidos no sistema através da identificação dos CT-es anexados.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowCorrectedReport(prev => !prev)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600/10 hover:bg-emerald-600/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 transition-colors"
+          >
+            <span>{showCorrectedReport ? 'Ocultar Relatório' : `Ver Relatório (${cteCorrectedRows.length})`}</span>
+            {showCorrectedReport ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+        </div>
+
+        {showCorrectedReport && (
+          cteCorrectedRows.length === 0 ? (
+            <div className="py-6 text-center text-xs text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-xl">
+              Nenhum embarque corrigido via CT-e encontrado neste período.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/50 border border-slate-200/70 dark:border-white/[0.06]">
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">Total Corrigido</span>
+                  <span className="text-base font-black text-slate-900 dark:text-white">{cteCorrectedRows.length} embarques</span>
+                </div>
+                <div className="p-3 rounded-xl bg-blue-50/70 dark:bg-blue-950/20 border border-blue-200/70 dark:border-blue-800/40">
+                  <span className="text-[10px] font-bold uppercase text-blue-500 block">Frete Empresa Total</span>
+                  <span className="text-base font-black text-blue-600 dark:text-blue-400">
+                    {formatBRL(cteCorrectedRows.reduce((sum, r) => sum + r.companyTotal, 0))}
+                  </span>
+                </div>
+                <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-800/40">
+                  <span className="text-[10px] font-bold uppercase text-emerald-500 block">Resultado / Margem</span>
+                  <span className="text-base font-black text-emerald-600 dark:text-emerald-400">
+                    {formatBRL(cteCorrectedRows.reduce((sum, r) => sum + r.margin, 0))}
+                  </span>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-slate-950/60">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200/80 dark:border-white/[0.07] text-[10px] font-bold uppercase text-slate-400 bg-slate-50/80 dark:bg-slate-900/60">
+                      <th className="py-2.5 px-3">Embarque</th>
+                      <th className="py-2.5 px-3">Carga</th>
+                      <th className="py-2.5 px-3">Cliente / Rota</th>
+                      <th className="py-2.5 px-3 text-right">Frete Empresa</th>
+                      <th className="py-2.5 px-3 text-right">Frete Motorista</th>
+                      <th className="py-2.5 px-3 text-right">Resultado</th>
+                      <th className="py-2.5 px-3">Detalhe da Correção</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-white/[0.05]">
+                    {cteCorrectedRows.map(r => (
+                      <tr key={r.shipment.id} className="hover:bg-slate-50/70 dark:hover:bg-white/[0.025]">
+                        <td className="py-2.5 px-3">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedShipmentForModal(r.shipment)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#1D3B8D]/10 text-[#1D3B8D] dark:text-blue-300 font-bold hover:underline"
+                          >
+                            {r.shipment.id}
+                          </button>
+                          <div className="text-[10px] text-slate-400 mt-0.5">{formatDateBr(r.dateKey)}</div>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          {r.cargo ? (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedCargoForModal(r.cargo!)}
+                              className="text-xs font-bold text-[#F16421] hover:underline"
+                            >
+                              {r.cargoDisplayId}
+                            </button>
+                          ) : (
+                            <span className="text-slate-400">{r.cargoDisplayId}</span>
+                          )}
+                          <div className="text-[10px] text-slate-400">{r.tonnage.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} t</div>
+                        </td>
+                        <td className="py-2.5 px-3 max-w-[200px]">
+                          <div className="font-semibold text-slate-800 dark:text-slate-100 truncate">{r.clientName}</div>
+                          <div className="text-[10px] text-slate-400 truncate">{r.routeLabel}</div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums font-bold text-blue-600 dark:text-blue-400">
+                          {formatBRL(r.companyTotal)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-slate-700 dark:text-slate-200">
+                          {formatBRL(r.driverTotal)}
+                        </td>
+                        <td className={`py-2.5 px-3 text-right tabular-nums font-black ${r.margin >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                          {formatBRL(r.margin)}
+                        </td>
+                        <td className="py-2.5 px-3 max-w-[280px]">
+                          <div className="text-[11px] font-medium text-blue-600 dark:text-blue-400" title={r.correctionDetail}>
+                            {r.correctionDetail}
+                          </div>
+                          {r.correctionTimestamp && (
+                            <div className="text-[10px] text-slate-400 mt-0.5">{formatDateTimeBr(r.correctionTimestamp)}</div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )
+        )}
+      </div>
 
       {/* Main List Table with Shortcuts & Expandable Operation History */}
       <div className="rounded-2xl bg-white/95 dark:bg-slate-900/80 backdrop-blur-md border border-slate-200/80 dark:border-white/[0.08] p-5 shadow-sm">

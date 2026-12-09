@@ -1859,14 +1859,20 @@ const App: React.FC = () => {
 
   const handleUpdateShipmentPrice = async (
     shipmentId: string,
-    data: { newTotal: number, newRate?: number, newCompanyRate?: number, freightPricingType?: FreightPricingType, fixedCompanyFreight?: number }
+    data: { newTotal: number, newRate?: number, newCompanyRate?: number, freightPricingType?: FreightPricingType, fixedCompanyFreight?: number, correctionSource?: string }
   ) => {
     const shipmentToUpdate = shipments.find(s => s.id === shipmentId);
     if (!shipmentToUpdate) return;
 
     const oldPriceFormatted = shipmentToUpdate.driverFreightValue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
     const newPriceFormatted = data.newTotal.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-    const historyMsgParts = [`${FIELD_TRANSLATIONS['driverFreightValue']} alterado de "${oldPriceFormatted}" para "${newPriceFormatted}".`];
+    const historyMsgParts: string[] = [];
+    if (data.correctionSource) {
+      historyMsgParts.push(`[${data.correctionSource}]`);
+    }
+    if (Math.abs((data.newTotal || 0) - (shipmentToUpdate.driverFreightValue || 0)) > 0.001) {
+      historyMsgParts.push(`${FIELD_TRANSLATIONS['driverFreightValue']} alterado de "${oldPriceFormatted}" para "${newPriceFormatted}".`);
+    }
 
     const updateObj: Partial<Shipment> = { driverFreightValue: data.newTotal };
     
@@ -1882,7 +1888,7 @@ const App: React.FC = () => {
       }
     }
 
-    if (data.newRate !== undefined) {
+    if (data.newRate !== undefined && Math.abs((data.newRate || 0) - (shipmentToUpdate.driverFreightRateSnapshot || 0)) > 0.001) {
       const oldRateFormatted = (shipmentToUpdate.driverFreightRateSnapshot || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
       const newRateFormatted = data.newRate.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
       updateObj.driverFreightRateSnapshot = data.newRate;
@@ -1890,10 +1896,12 @@ const App: React.FC = () => {
     }
 
     if (data.newCompanyRate !== undefined) {
-      const oldCompanyRateFormatted = (shipmentToUpdate.companyFreightRateSnapshot || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-      const newCompanyRateFormatted = data.newCompanyRate.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
       updateObj.companyFreightRateSnapshot = data.newCompanyRate;
-      historyMsgParts.push(`Frete Empresa alterado de "${oldCompanyRateFormatted}" para "${newCompanyRateFormatted}".`);
+      if (Math.abs((data.newCompanyRate || 0) - (shipmentToUpdate.companyFreightRateSnapshot || 0)) > 0.001) {
+        const oldCompanyRateFormatted = (shipmentToUpdate.companyFreightRateSnapshot || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+        const newCompanyRateFormatted = data.newCompanyRate.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+        historyMsgParts.push(`Frete Empresa alterado de "${oldCompanyRateFormatted}" para "${newCompanyRateFormatted}".`);
+      }
     }
 
     const updatedShipment: Shipment = { 

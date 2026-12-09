@@ -48,7 +48,7 @@ interface OperationalIntelligencePageProps {
   companyLogo?: string | null;
   onUpdatePrice?: (
     shipmentId: string,
-    data: { newTotal: number; newRate?: number; newCompanyRate?: number; freightPricingType?: FreightPricingType; fixedCompanyFreight?: number }
+    data: { newTotal: number; newRate?: number; newCompanyRate?: number; freightPricingType?: FreightPricingType; fixedCompanyFreight?: number; correctionSource?: string }
   ) => Promise<void> | void;
 }
 
@@ -924,6 +924,8 @@ const OperationalIntelligencePage: React.FC<OperationalIntelligencePageProps> = 
   const [highlightedWeekday, setHighlightedWeekday] = useState<number | null>(null);
   const [shipperHighlightedWeekday, setShipperHighlightedWeekday] = useState<number | null>(null);
   const [selectedShipperId, setSelectedShipperId] = useState<string>('');
+  const [selectedRegistrationUserId, setSelectedRegistrationUserId] = useState<string>('ALL');
+  const [regHighlightedWeekday, setRegHighlightedWeekday] = useState<number | null>(null);
   const [plateSearch, setPlateSearch] = useState('');
   const [shipperSearch, setShipperSearch] = useState('');
   const [showFilters, setShowFilters] = useState(false);
@@ -1378,6 +1380,88 @@ const OperationalIntelligencePage: React.FC<OperationalIntelligencePageProps> = 
       })
       .sort((a, b) => b.loadedCount - a.loadedCount || b.totalTonnage - a.totalTonnage);
   }, [attributeFilteredShipments, users, firstSeenPlateMap, startDate, endDate]);
+
+  const registrationUserStats = useMemo(() => {
+    const uMap = new Map(users.map(u => [u.id, u]));
+    const map = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        profile: string;
+        count: number;
+        activeDays: Set<string>;
+        weekdayCounts: number[];
+        shipments: Shipment[];
+      }
+    >();
+
+    for (const s of attributeFilteredShipments) {
+      const regKey = getRegistrationDateKey(s, firstSeenPlateMap);
+      if (!regKey) continue;
+
+      // Usuário responsável pelo cadastro: quem fez a transição Ag. Seguradora -> Pré-cadastro ou Pré-cadastro -> Ag. Carregamento
+      const regTransition =
+        s.statusHistory?.find(h => h.status === ShipmentStatus.PreCadastro && h.userId) ||
+        s.statusHistory?.find(h => h.status === ShipmentStatus.AguardandoCarregamento && h.userId);
+      const effectiveRegDateKey = (regTransition?.timestamp ? toDateKey(regTransition.timestamp) : null) || regKey;
+
+      if (startDate && effectiveRegDateKey < startDate) continue;
+      if (endDate && effectiveRegDateKey > endDate) continue;
+
+      const regUser =
+        (regTransition?.userId ? uMap.get(regTransition.userId) : undefined) ||
+        (s.createdById ? uMap.get(s.createdById) : undefined);
+      if (!regUser) continue;
+
+      let entry = map.get(regUser.id);
+      if (!entry) {
+        entry = {
+          id: regUser.id,
+          name: regUser.name || 'Usuário',
+          profile: regUser.profile || 'Operador',
+          count: 0,
+          activeDays: new Set(),
+          weekdayCounts: [0, 0, 0, 0, 0, 0, 0],
+          shipments: [],
+        };
+        map.set(regUser.id, entry);
+      }
+
+      entry.count += 1;
+      entry.activeDays.add(effectiveRegDateKey);
+      entry.shipments.push(s);
+      const dow = parseDateKeyLocal(effectiveRegDateKey).getDay();
+      entry.weekdayCounts[dow] += 1;
+    }
+
+    return Array.from(map.values())
+      .map(item => {
+        let peakIdx = -1;
+        let peakCnt = 0;
+        item.weekdayCounts.forEach((cnt, idx) => {
+          if (cnt > peakCnt) {
+            peakCnt = cnt;
+            peakIdx = idx;
+          }
+        });
+        return {
+          ...item,
+          activeDaysCount: item.activeDays.size,
+          peakWeekday: peakIdx >= 0 ? WEEKDAYS_FULL[peakIdx] : '—',
+          peakWeekdayShort: peakIdx >= 0 ? WEEKDAYS_SHORT[peakIdx] : '—',
+        };
+      })
+      .sort((a, b) => b.count - a.count);
+  }, [attributeFilteredShipments, users, firstSeenPlateMap, startDate, endDate]);
+
+  const registrationUserHeatmap = useMemo(() => {
+    const sourceShipments =
+      selectedRegistrationUserId === 'ALL'
+        ? attributeFilteredShipments
+        : registrationUserStats.find(u => u.id === selectedRegistrationUserId)?.shipments || [];
+    return buildHeatmapData(sourceShipments, 'novos_cadastros', firstSeenPlateMap, startDate, endDate);
+  }, [selectedRegistrationUserId, attributeFilteredShipments, registrationUserStats, firstSeenPlateMap, startDate, endDate]);
 
   const filteredShipperRanking = useMemo(() => {
     if (!shipperSearch.trim()) return shipperRanking;
@@ -2069,6 +2153,142 @@ const OperationalIntelligencePage: React.FC<OperationalIntelligencePageProps> = 
                     Nenhum embarcador encontrado no período.
                   </div>
                 )}
+              </div>
+            </div>
+          </div>
+
+          {/* Novos Cadastros por Usuário (Quem Cadastra) + Mapa de Calor e Dias da Semana */}
+          <div className="rounded-2xl bg-white dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/70 p-5 shadow-sm space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                  <UserPlus className="w-4 h-4 text-violet-500" />
+                  Novos Cadastros por Usuário — Mapa de Calor &amp; Dias da Semana
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Usuários responsáveis pelos novos cadastros de placas, em quais dias foram feitos e quais dias da semana mais cadastram.
+                </p>
+              </div>
+              {selectedRegistrationUserId !== 'ALL' && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedRegistrationUserId('ALL')}
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/30 hover:bg-violet-500/25 transition-colors"
+                >
+                  Mostrar Todos os Usuários
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <div className="lg:col-span-4 space-y-2 max-h-[360px] overflow-y-auto pr-1">
+                <button
+                  type="button"
+                  onClick={() => setSelectedRegistrationUserId('ALL')}
+                  className={`w-full text-left flex items-center justify-between p-3 rounded-xl border transition-all ${
+                    selectedRegistrationUserId === 'ALL'
+                      ? 'bg-violet-50 dark:bg-violet-950/30 border-violet-400 dark:border-violet-600'
+                      : 'bg-slate-50 dark:bg-slate-900/50 border-slate-100 dark:border-slate-700/50 hover:border-violet-400/50'
+                  }`}
+                >
+                  <div>
+                    <div className="font-bold text-sm text-slate-900 dark:text-white">Todos os Usuários</div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {registrationUserStats.length} usuário(s) com cadastros no período
+                    </div>
+                  </div>
+                  <span className="text-sm font-black text-violet-600 dark:text-violet-400">
+                    {registrationUserStats.reduce((sum, u) => sum + u.count, 0)} cad.
+                  </span>
+                </button>
+
+                {registrationUserStats.map((u, idx) => {
+                  const isSelected = selectedRegistrationUserId === u.id;
+                  return (
+                    <button
+                      key={u.id}
+                      type="button"
+                      onClick={() => setSelectedRegistrationUserId(isSelected ? 'ALL' : u.id)}
+                      className={`w-full text-left flex items-center justify-between p-3 rounded-xl border transition-all ${
+                        isSelected
+                          ? 'bg-violet-50 dark:bg-violet-950/30 border-violet-400 dark:border-violet-600 shadow-xs'
+                          : 'bg-slate-50 dark:bg-slate-900/50 border-slate-100 dark:border-slate-700/50 hover:border-violet-400/50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className={`w-6 h-6 rounded-lg flex items-center justify-center text-[11px] font-black shrink-0 ${
+                            idx === 0
+                              ? 'bg-amber-500 text-white'
+                              : idx === 1
+                              ? 'bg-slate-400 text-white'
+                              : idx === 2
+                              ? 'bg-orange-700 text-white'
+                              : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                          }`}
+                        >
+                          #{idx + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="font-bold text-xs text-slate-900 dark:text-white truncate">{u.name}</div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                            {u.profile} • Pico: {u.peakWeekdayShort} • {u.activeDaysCount} dia(s)
+                          </div>
+                        </div>
+                      </div>
+                      <span className="text-xs font-black text-violet-600 dark:text-violet-400 shrink-0 ml-2">
+                        {u.count} cad.
+                      </span>
+                    </button>
+                  );
+                })}
+
+                {registrationUserStats.length === 0 && (
+                  <div className="text-center py-6 text-xs text-slate-400">
+                    Nenhum novo cadastro encontrado no período.
+                  </div>
+                )}
+              </div>
+
+              <div className="lg:col-span-8 grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+                <div className="xl:col-span-7">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Calendário de Cadastros{' '}
+                      {selectedRegistrationUserId !== 'ALL'
+                        ? `— ${registrationUserStats.find(u => u.id === selectedRegistrationUserId)?.name || ''}`
+                        : '(Geral)'}
+                    </span>
+                    {registrationUserHeatmap.peakDate && (
+                      <span className="text-[11px] font-bold text-violet-600 dark:text-violet-400">
+                        Pico: {formatDateBr(registrationUserHeatmap.peakDate.dateKey)} ({registrationUserHeatmap.peakDate.count})
+                      </span>
+                    )}
+                  </div>
+                  <CalendarHeatmapGrid
+                    data={registrationUserHeatmap}
+                    metric="novos_cadastros"
+                    users={users}
+                    colorMode={colorMode}
+                    startDate={startDate}
+                    endDate={endDate}
+                    highlightedWeekday={regHighlightedWeekday}
+                    onHighlightWeekday={setRegHighlightedWeekday}
+                  />
+                </div>
+
+                <div className="xl:col-span-5">
+                  <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
+                    Dias da Semana que Mais Cadastram
+                  </div>
+                  <WeekdayDistributionBars
+                    data={registrationUserHeatmap}
+                    metric="novos_cadastros"
+                    colorMode={colorMode}
+                    highlightedWeekday={regHighlightedWeekday}
+                    onHighlightWeekday={setRegHighlightedWeekday}
+                  />
+                </div>
               </div>
             </div>
           </div>
