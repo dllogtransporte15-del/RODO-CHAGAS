@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { supabase } from '../supabase';
 import { User, UserProfile } from '../types';
-import { toUser } from '../lib/db';
+import { toUser, recordUserAccess } from '../lib/db';
 
 export function useAuthSession() {
   const location = useLocation();
@@ -157,6 +157,9 @@ export function useAuthSession() {
     sessionStorage.setItem('rodochagas_currentUser', JSON.stringify(user));
     setCurrentUser(user);
     const isMotoristaUser = user.profile === UserProfile.Motorista || String(user.profile).toLowerCase() === 'motorista';
+    if (!isMotoristaUser && user.id) {
+      recordUserAccess(user.id, true);
+    }
     if (isMotoristaUser) {
       navigate('/operational-loads', { replace: true });
     } else {

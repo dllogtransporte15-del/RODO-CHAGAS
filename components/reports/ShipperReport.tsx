@@ -1,6 +1,8 @@
 import React, { useState, useMemo } from 'react';
-import type { Shipment, User, Cargo, Client } from '../../types';
-import { ShipmentStatus, UserProfile } from '../../types';
+import type { Shipment, User, Cargo, Client, Product, Vehicle, Branch } from '../../types';
+import { ShipmentStatus, UserProfile, FreightPricingType } from '../../types';
+import { StayRecord } from '../../utils/toolStorage';
+import { isShipmentFixedFreight, getShipmentCompanyTotal } from '../../utils/freightPricing';
 import { 
     Download, 
     List, 
@@ -21,6 +23,7 @@ import {
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import MultiSelectDropdown from '../MultiSelectDropdown';
+import ShipmentDetailsModal from '../ShipmentDetailsModal';
 
 import { resolveShipmentRequesterId, getShipmentRequesterUser } from '../../utils/shipperUtils';
 
@@ -31,6 +34,10 @@ interface ShipperReportProps {
   users: User[];
   currentUser: User | null;
   companyLogo?: string | null;
+  products?: Product[];
+  vehicles?: Vehicle[];
+  stays?: StayRecord[];
+  branches?: Branch[];
 }
 
 export const EFFECTIVE_SHIPMENT_STATUSES: ShipmentStatus[] = [
@@ -59,6 +66,7 @@ interface OperatorStats {
   cancelado: number;
   effectiveTonnage: number;
   commission: number;
+  commissionLabel?: string;
 }
 
 interface MetricCardProps {
@@ -142,8 +150,9 @@ const MetricCard: React.FC<MetricCardProps> = ({
   );
 };
 
-const ShipperReport: React.FC<ShipperReportProps> = ({ shipments, cargos, clients, users, currentUser, companyLogo }) => {
+const ShipperReport: React.FC<ShipperReportProps> = ({ shipments, cargos, clients, users, currentUser, companyLogo, products = [], vehicles = [], stays = [], branches = [] }) => {
     const [showListModal, setShowListModal] = useState(false);
+    const [selectedShipmentForDetails, setSelectedShipmentForDetails] = useState<Shipment | null>(null);
     const [selectedEmbarcadorId, setSelectedEmbarcadorId] = useState<string | 'ALL'>('ALL');
     const [filterModalStatus, setFilterModalStatus] = useState<string[]>([]);
     const [filterModalOrigin, setFilterModalOrigin] = useState<string[]>([]);
@@ -198,6 +207,16 @@ const ShipperReport: React.FC<ShipperReportProps> = ({ shipments, cargos, client
             const shipperUser = users.find(u => u.id === shipperId);
             const shipperShipments = shipments.filter(s => resolveShipmentRequesterId(s, users) === shipperId);
           
+            const isPctModel = shipperUser?.shipperCommissionType === 'net_profit_pct' && (shipperUser.shipperCommissionPercentage ?? 0) > 0;
+            const shipperPct = Number(shipperUser?.shipperCommissionPercentage ?? 0);
+            const isBranchScope = shipperUser?.shipperCommissionScope === 'branch' || !!shipperUser?.shipperCommissionBranchId;
+            const branchLeader = isBranchScope
+              ? (shipperUser?.leaderId ? users.find(u => u.id === shipperUser.leaderId) : undefined) ||
+                users.find(u => u.profile === UserProfile.AgenciadorLider && u.branchId === shipperUser?.shipperCommissionBranchId)
+              : undefined;
+            const leaderRate = branchLeader?.leaderProfitCommissionRate ?? 25;
+            const ratePerTon = shipperUser?.shipperCommissionPerTon ?? 2;
+
             const stats = shipperShipments.reduce((acc, shipment) => {
                 if (shipment.status === ShipmentStatus.Finalizado) {
                   acc.finalizado += 1;
@@ -211,19 +230,51 @@ const ShipperReport: React.FC<ShipperReportProps> = ({ shipments, cargos, client
                 const isEffective = isShipmentEffective(shipment);
                 if (isEffective) {
                     acc.efetivados += 1;
-                    acc.effectiveTonnage += shipment.shipmentTonnage || 0;
+                    const tonnage = shipment.shipmentTonnage || 0;
+                    acc.effectiveTonnage += tonnage;
+
+                    if (isPctModel) {
+                      const cargo = cargoMap.get(shipment.cargoId);
+                      const isFixed = isShipmentFixedFreight(shipment, cargo);
+                      const companyVal = getShipmentCompanyTotal(shipment, cargo);
+                      const isVlrTonIcms = cargo?.freightPricingType === FreightPricingType.VlrTonIcms && !isFixed;
+                      const icmsPct = (!isVlrTonIcms && cargo?.hasIcms) ? (Number(cargo.icmsPercentage) || 0) / 100 : 0;
+                      const netCompanyVal = companyVal * (1 - icmsPct);
+                      const driverVal = Number(shipment.driverFreightValue) || 0;
+                      const salespersonComm = (cargo?.salespersonCommissionPerTon || 0) * tonnage;
+                      const demurrageProfit = stays
+                        .filter(st => st.shipmentId === shipment.id)
+                        .reduce((sum, st) => sum + ((st.approvedValue || 0) - (st.driverPaidValue || 0)), 0);
+                      const netProfit = netCompanyVal - driverVal - salespersonComm + demurrageProfit;
+
+                      if (netProfit > 0) {
+                        acc.commission += netProfit * (shipperPct / 100);
+                      }
+                    }
                 }
 
                 return acc;
             }, { efetivados: 0, finalizado: 0, cancelado: 0, emAndamento: 0, effectiveTonnage: 0, commission: 0 });
             
-            stats.commission = stats.effectiveTonnage * 2;
-    
+            if (!isPctModel) {
+              stats.commission = stats.effectiveTonnage * ratePerTon;
+            }
+
+            const branchName = shipperUser?.shipperCommissionBranchId
+              ? branches.find(b => b.id === shipperUser.shipperCommissionBranchId)?.name
+              : undefined;
+            const commissionLabel = isPctModel
+              ? (isBranchScope
+                  ? `${shipperPct}% s/ Lucro (${branchName || 'Filial'})`
+                  : `${shipperPct}% s/ Lucro (Matriz)`)
+              : `R$ ${ratePerTon.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/ton`;
+
             return {
                 id: shipperId,
                 name: shipperUser?.name || `Usuário (${shipperId})`,
                 profile: shipperUser?.profile,
                 total: shipperShipments.length,
+                commissionLabel,
                 ...stats,
             };
         }).filter(stat => {
@@ -827,6 +878,11 @@ const ShipperReport: React.FC<ShipperReportProps> = ({ shipments, cargos, client
                                                     {stats.profile}
                                                 </span>
                                             )}
+                                            {stats.commissionLabel && (
+                                                <span className="text-[11px] px-2.5 py-0.5 rounded-full font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60">
+                                                    {stats.commissionLabel}
+                                                </span>
+                                            )}
                                             <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold border ${
                                                 effRate >= 70 
                                                     ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60'
@@ -1025,7 +1081,14 @@ const ShipperReport: React.FC<ShipperReportProps> = ({ shipments, cargos, client
                                         return (
                                             <tr key={shipment.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
                                                 <td className="px-6 py-4 whitespace-nowrap">
-                                                    <div className="text-sm font-bold text-gray-900 dark:text-white">{shipment.id}</div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setSelectedShipmentForDetails(shipment)}
+                                                        className="text-sm font-bold text-primary dark:text-blue-400 hover:underline text-left cursor-pointer"
+                                                        title="Abrir detalhes do embarque"
+                                                    >
+                                                        {shipment.id}
+                                                    </button>
                                                     <div className="text-sm text-gray-500 dark:text-gray-400 mt-1">{shipment.driverName}</div>
                                                 </td>
                                                 <td className="px-6 py-4 whitespace-nowrap">
@@ -1115,6 +1178,19 @@ const ShipperReport: React.FC<ShipperReportProps> = ({ shipments, cargos, client
                     </div>
                 </div>
             )}
+
+            <ShipmentDetailsModal
+                isOpen={!!selectedShipmentForDetails}
+                onClose={() => setSelectedShipmentForDetails(null)}
+                shipment={selectedShipmentForDetails}
+                cargo={selectedShipmentForDetails ? cargos.find(c => c.id === selectedShipmentForDetails.cargoId) : undefined}
+                currentUser={currentUser}
+                clients={clients}
+                products={products}
+                vehicles={vehicles}
+                users={users}
+                companyLogo={companyLogo}
+            />
         </div>
     );
 };

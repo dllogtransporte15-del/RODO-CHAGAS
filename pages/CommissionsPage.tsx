@@ -19,11 +19,12 @@ interface CommissionsPageProps {
   currentUser?: User | null;
   stays?: StayRecord[];
   clients: Client[];
+  companyLogo?: string | null;
 }
 
 type ActiveTab = 'comercial' | 'embarcador' | 'vendedor-externo';
 
-const CommissionsPage: React.FC<CommissionsPageProps> = ({ shipments, cargos, users, currentUser, stays = [], clients }) => {
+const CommissionsPage: React.FC<CommissionsPageProps> = ({ shipments, cargos, users, currentUser, stays = [], clients, companyLogo = null }) => {
   const [activeTab, setActiveTab] = useState<ActiveTab>('comercial');
 
   const isAgentOnly = currentUser && currentUser.profile === UserProfile.AgenciadorEmbarque;
@@ -37,9 +38,9 @@ const CommissionsPage: React.FC<CommissionsPageProps> = ({ shipments, cargos, us
   const renderContent = () => {
     switch(activeTab) {
       case 'comercial':
-        return <SupervisorReport shipments={shipments} cargos={cargos} users={users} stays={stays} currentUser={currentUser} />;
+        return <SupervisorReport shipments={shipments} cargos={cargos} users={users} stays={stays} currentUser={currentUser} companyLogo={companyLogo} />;
       case 'embarcador':
-        return <ShipperReport shipments={shipments} cargos={cargos} clients={clients} users={users} currentUser={currentUser ?? null} />;
+        return <ShipperReport shipments={shipments} cargos={cargos} clients={clients} users={users} currentUser={currentUser ?? null} companyLogo={companyLogo} />;
       case 'vendedor-externo':
         return <ExternalSalespersonReport shipments={shipments} cargos={cargos} />;
       default:

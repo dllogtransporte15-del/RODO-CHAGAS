@@ -2,17 +2,30 @@ import React, { useState, useMemo } from 'react';
 import type { User } from '../types';
 import { UserProfile } from '../types';
 import { WhatsAppIcon } from './icons';
-import { Building2, Globe, Truck, Users, X } from 'lucide-react';
+import { Building2, Globe, Truck, Users, X, Copy, Check, History, Eye } from 'lucide-react';
 
 interface UserTableProps {
   users: User[];
   onEdit?: (user: User) => void;
   onDelete?: (userId: string) => void;
+  onCopyAccess?: (user: User) => Promise<void> | void;
+  onShowHistory?: (user: User) => void;
+  onShowAccess?: (user: User) => void;
+  onlineUserIds?: Set<string>;
 }
 
 type TabType = 'internos' | 'clientes' | 'motoristas' | 'todos';
 
-export const UserTable: React.FC<UserTableProps> = ({ users, onEdit, onDelete }) => {
+export const UserTable: React.FC<UserTableProps> = ({ users, onEdit, onDelete, onCopyAccess, onShowHistory, onShowAccess, onlineUserIds }) => {
+  const [copiedUserId, setCopiedUserId] = useState<string | null>(null);
+
+  const isUserOnline = (user: User) => {
+    if (onlineUserIds?.has(user.id)) return true;
+    if (user.lastSeenAt) {
+      return Date.now() - new Date(user.lastSeenAt).getTime() < 2 * 60 * 1000;
+    }
+    return false;
+  };
   const [activeTab, setActiveTab] = useState<TabType>('internos');
   const [filterId, setFilterId] = useState('');
   const [filterName, setFilterName] = useState('');
@@ -292,7 +305,7 @@ export const UserTable: React.FC<UserTableProps> = ({ users, onEdit, onDelete })
                 <th scope="col" className="px-6 py-4 text-left text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Telefone</th>
                 <th scope="col" className="px-6 py-4 text-left text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Perfil</th>
                 <th scope="col" className="px-6 py-4 text-left text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Status</th>
-                {(onEdit || onDelete) && (
+                {(onEdit || onDelete || onCopyAccess || onShowHistory || onShowAccess) && (
                   <th scope="col" className="px-6 py-4 text-right text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Ações</th>
                 )}
               </tr>
@@ -310,7 +323,15 @@ export const UserTable: React.FC<UserTableProps> = ({ users, onEdit, onDelete })
 
                     {/* Name */}
                     <td className="px-6 py-4 whitespace-nowrap text-sm font-bold text-gray-900 dark:text-white">
-                      {user.name}
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`w-2 h-2 rounded-full flex-shrink-0 ${
+                            isUserOnline(user) ? 'bg-emerald-500 animate-pulse' : 'bg-gray-300 dark:bg-gray-600'
+                          }`}
+                          title={isUserOnline(user) ? 'Online agora' : 'Offline'}
+                        />
+                        <span>{user.name}</span>
+                      </div>
                     </td>
 
                     {/* Email */}
@@ -347,6 +368,13 @@ export const UserTable: React.FC<UserTableProps> = ({ users, onEdit, onDelete })
                             {user.leaderProfitCommissionRate ?? 25}% Lucro | {user.leaderRevenueCommissionRate ?? 1.5}% Lucro (Terc.)
                           </span>
                         )}
+                        {(user.profile === UserProfile.Embarcador || user.profile === UserProfile.AgenciadorEmbarque) && (
+                          <span className="block text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold mt-0.5">
+                            {user.shipperCommissionType === 'net_profit_pct'
+                              ? `Comissão: ${user.shipperCommissionPercentage ?? 0}% s/ Lucro (${user.shipperCommissionScope === 'branch' ? 'Filial' : 'Matriz'})`
+                              : `Comissão: R$ ${(user.shipperCommissionPerTon ?? 2).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/ton`}
+                          </span>
+                        )}
                         {user.profile === UserProfile.AgenciadorEmbarque && user.leaderId && (() => {
                           const leader = users.find(u => u.id === user.leaderId);
                           return (
@@ -370,24 +398,62 @@ export const UserTable: React.FC<UserTableProps> = ({ users, onEdit, onDelete })
                     </td>
 
                     {/* Ações */}
-                    {(onEdit || onDelete) && (
+                    {(onEdit || onDelete || onCopyAccess || onShowHistory || onShowAccess) && (
                       <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                        {onEdit && (
-                          <button 
-                            onClick={() => onEdit(user)} 
-                            className="text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 dark:hover:text-indigo-300 font-bold transition-colors cursor-pointer"
-                          >
-                            Editar
-                          </button>
-                        )}
-                        {onDelete && (
-                          <button 
-                            onClick={() => onDelete(user.id)} 
-                            className="text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 font-bold ml-4 transition-colors cursor-pointer"
-                          >
-                            Excluir
-                          </button>
-                        )}
+                        <div className="inline-flex items-center justify-end gap-2">
+                          {onCopyAccess && user.profile !== UserProfile.Motorista && user.profile !== UserProfile.Cliente && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await onCopyAccess(user);
+                                setCopiedUserId(user.id);
+                                setTimeout(() => setCopiedUserId(prev => (prev === user.id ? null : prev)), 2000);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-600/15 hover:bg-emerald-600/25 text-emerald-700 dark:text-emerald-400 border border-emerald-500/40 transition-all cursor-pointer"
+                              title="Resetar senha para Rodo2026 e copiar dados de acesso"
+                            >
+                              {copiedUserId === user.id ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                              <span>{copiedUserId === user.id ? 'Copiado!' : 'Copiar Acesso'}</span>
+                            </button>
+                          )}
+                          {onShowHistory && (
+                            <button
+                              type="button"
+                              onClick={() => onShowHistory(user)}
+                              className="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-600 dark:text-amber-400 border border-amber-500/30 transition-all cursor-pointer"
+                              title="Histórico de Edições"
+                            >
+                              <History className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {onShowAccess && (
+                            <button
+                              type="button"
+                              onClick={() => onShowAccess(user)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 transition-all cursor-pointer"
+                              title="Gerenciar Acessos e Status Online"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Acessos</span>
+                            </button>
+                          )}
+                          {onEdit && (
+                            <button 
+                              onClick={() => onEdit(user)} 
+                              className="text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 dark:hover:text-indigo-300 font-bold transition-colors cursor-pointer ml-1"
+                            >
+                              Editar
+                            </button>
+                          )}
+                          {onDelete && (
+                            <button 
+                              onClick={() => onDelete(user.id)} 
+                              className="text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 font-bold ml-2 transition-colors cursor-pointer"
+                            >
+                              Excluir
+                            </button>
+                          )}
+                        </div>
                       </td>
                     )}
                   </tr>

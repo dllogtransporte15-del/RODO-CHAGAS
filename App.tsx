@@ -34,6 +34,7 @@ const LoadHistoryPage = React.lazy(() => import('./pages/LoadHistoryPage'));
 const LayoverCalculatorPage = React.lazy(() => import('./pages/LayoverCalculatorPage'));
 const FreightQuotePage = React.lazy(() => import('./pages/FreightQuotePage'));
 const ToolsHistoryPage = React.lazy(() => import('./pages/ToolsHistoryPage'));
+const OperationalIntelligencePage = React.lazy(() => import('./pages/OperationalIntelligencePage'));
 const FreightOffersHistoryPage = React.lazy(() => import('./pages/FreightOffersHistoryPage'));
 const BranchesPage = React.lazy(() => import('./pages/BranchesPage'));
 const SystemMonitorPage = React.lazy(() => import('./pages/SystemMonitorPage'));
@@ -57,7 +58,8 @@ import {
   deleteClient, deleteOwner, deleteDriver, deleteVehicle,
   tryAcquireShipmentLock, releaseShipmentLock, toUser,
   deleteShipmentAttachmentFromStorage, upsertBranch, deleteBranch, deleteTicket,
-  upsertFreightOffer, deleteFreightOffer, fetchFreightOffers
+  upsertFreightOffer, deleteFreightOffer, fetchFreightOffers,
+  recordUserAccess,
 } from './lib/db';
 
 const RODOCHAGAS_LOGO_BASE64 = "data:image/png;base64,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";
@@ -130,6 +132,7 @@ const App: React.FC = () => {
 
   const [isTicketModalOpen, setIsTicketModalOpen] = useState(false);
   const [isAnyModalOpen, setIsAnyModalOpen] = useState(false);
+  const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(new Set());
   const [offerToConvert, setOfferToConvert] = useState<FreightOffer | null>(null);
   const [isSelectEmbarcadorModalOpen, setIsSelectEmbarcadorModalOpen] = useState(false);
   const [selectedCargoForRequest, setSelectedCargoForRequest] = useState<Cargo | null>(null);
@@ -207,17 +210,7 @@ const App: React.FC = () => {
     handleSaveThemeMode(themeMode);
   }, []);
 
-  // Auto-atualização do PWA: quando o service worker detecta nova versão, recarrega automaticamente
-  useEffect(() => {
-    if (!('serviceWorker' in navigator)) return;
-
-    const handleControllerChange = () => {
-      window.location.reload();
-    };
-
-    navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
-    return () => navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
-  }, []);
+  // Atualizações do PWA são controladas de forma segura via ReloadPrompt (sem reload forçado no mobile/iOS)
 
   // Hook isolado para rastreamento GPS e presença do motorista em tempo real
   useDriverTracking(currentUser);
@@ -2546,6 +2539,48 @@ const App: React.FC = () => {
     }
   };
 
+  // Online Presence & Heartbeat for logged-in user
+  useEffect(() => {
+    if (!currentUser?.id) {
+      setOnlineUserIds(new Set());
+      return;
+    }
+
+    const isDriver = currentUser.profile === UserProfile.Motorista;
+    if (!isDriver) {
+      recordUserAccess(currentUser.id, false);
+    }
+
+    const presenceChannel = supabase.channel('rodo-online-users', {
+      config: { presence: { key: currentUser.id } },
+    });
+
+    presenceChannel
+      .on('presence', { event: 'sync' }, () => {
+        const state = presenceChannel.presenceState();
+        setOnlineUserIds(new Set(Object.keys(state)));
+      })
+      .subscribe(async (status) => {
+        if (status === 'SUBSCRIBED') {
+          await presenceChannel.track({
+            userId: currentUser.id,
+            onlineAt: new Date().toISOString(),
+          });
+        }
+      });
+
+    const heartbeatInterval = setInterval(() => {
+      if (!isDriver) {
+        recordUserAccess(currentUser.id, false);
+      }
+    }, 60000);
+
+    return () => {
+      clearInterval(heartbeatInterval);
+      presenceChannel.unsubscribe();
+    };
+  }, [currentUser?.id, currentUser?.profile]);
+
   const handleSaveUser = async (userData: User | Omit<User, 'id'>) => {
     const isNew = !('id' in userData) || !userData.id;
     const normalizedEmail = userData.email?.trim().toLowerCase();
@@ -2562,9 +2597,50 @@ const App: React.FC = () => {
 
     let saved: User;
     if (!isNew && 'id' in userData) {
+      const existingUser = users.find(u => u.id === userData.id);
+      const changes: string[] = [];
+      if (existingUser) {
+        if (existingUser.name !== userData.name) changes.push(`Nome alterado de "${existingUser.name}" para "${userData.name}".`);
+        if (existingUser.email !== normalizedEmail) changes.push(`E-mail alterado de "${existingUser.email}" para "${normalizedEmail}".`);
+        if ((existingUser.phone || '') !== (userData.phone || '')) changes.push(`Telefone alterado de "${existingUser.phone || 'N/A'}" para "${userData.phone || 'N/A'}".`);
+        if (existingUser.profile !== userData.profile) changes.push(`Perfil alterado de "${existingUser.profile}" para "${userData.profile}".`);
+        if (existingUser.active !== userData.active) changes.push(`Status alterado para "${userData.active ? 'Ativo' : 'Inativo'}".`);
+        if ((existingUser.branchId || '') !== (userData.branchId || '')) changes.push(`Filial alterada.`);
+        if ((existingUser.leaderId || '') !== (userData.leaderId || '')) changes.push(`Gestor GO vinculado alterado.`);
+        if (
+          existingUser.shipperCommissionType !== userData.shipperCommissionType ||
+          existingUser.shipperCommissionPerTon !== userData.shipperCommissionPerTon ||
+          existingUser.shipperCommissionPercentage !== userData.shipperCommissionPercentage ||
+          existingUser.shipperCommissionScope !== userData.shipperCommissionScope ||
+          existingUser.shipperCommissionBranchId !== userData.shipperCommissionBranchId
+        ) {
+          changes.push(`Modelo de comissionamento do embarcador atualizado.`);
+        }
+        if (
+          existingUser.leaderProfitCommissionRate !== userData.leaderProfitCommissionRate ||
+          existingUser.leaderRevenueCommissionRate !== userData.leaderRevenueCommissionRate
+        ) {
+          changes.push(`Alíquotas de comissão do Gestor GO atualizadas.`);
+        }
+        if (userData.password && userData.password.trim()) {
+          changes.push(
+            userData.password.trim() === 'Rodo2026' && userData.requirePasswordChange
+              ? `Senha resetada para o padrão (Rodo2026).`
+              : `Senha alterada.`
+          );
+        }
+      }
+      const prevHistory = existingUser?.history || [];
+      const newHistoryEntry =
+        changes.length > 0
+          ? [createHistoryLog(changes.join(' ')), ...prevHistory].slice(0, 100)
+          : prevHistory;
+
       saved = {
+        ...existingUser,
         ...userData,
         email: normalizedEmail,
+        history: newHistoryEntry,
       } as User;
       setUsers(prev => prev.map(u => u.id === userData.id ? { ...u, ...saved } : u));
     } else {
@@ -2584,7 +2660,12 @@ const App: React.FC = () => {
         candidateNum++;
       }
       const newId = `USR-${String(candidateNum).padStart(3, '0')}`;
-      saved = { ...userData, id: newId, email: normalizedEmail } as User;
+      saved = {
+        ...userData,
+        id: newId,
+        email: normalizedEmail,
+        history: [createHistoryLog(`Usuário cadastrado no sistema (Perfil: ${userData.profile}).`)],
+      } as User;
       
       // Atualização otimista
       setUsers(prev => [saved, ...prev]);
@@ -2878,13 +2959,14 @@ const App: React.FC = () => {
           <Route path="/shipments" element={<ShipmentsPage shipments={visibleShipments} cargos={cargos} clients={clients} products={products} drivers={drivers} vehicles={vehicles} currentUser={currentUser} profilePermissions={profilePermissions} users={users} onUpdateAttachment={handleUpdateShipmentAttachment} onAddAttachments={handleAddShipmentAttachments} onUpdatePrice={handleUpdateShipmentPrice} onConfirmCancel={handleConfirmCancelShipment} onUpdateAnttAndBankDetails={handleUpdateShipmentAnttAndBankDetails} onMarkArrival={handleMarkArrival} onTransferShipment={handleTransferShipment} onDeleteShipment={handleDeleteShipment} onRevertStatus={handleRevertShipmentStatus} onUpdateScheduledDateTime={handleUpdateScheduledDateTime} onUpdateShipmentData={handleUpdateShipmentData} onDeleteAttachment={handleDeleteShipmentAttachment} onSwapCargo={handleSwapCargo} onApproveShipment={handleApproveShipment} activeLocks={activeLocks} onModalStateChange={setIsAnyModalOpen} companyLogo={companyLogo} stays={stays} tickets={tickets} />} />
           <Route path="/operational-loads" element={<OperationalLoadsPage loads={inProgressLoads} clients={clients} products={products} drivers={drivers} vehicles={vehicles} onCreateShipment={handleCreateShipment} onSaveLoad={handleSaveLoad} onReactivateLoad={handleReactivateLoad} onSuspendLoad={handleSuspendLoad} currentUser={currentUser} profilePermissions={profilePermissions} shipments={visibleShipments} allShipments={shipments} users={users} onDeleteLoad={handleDeleteCargo} onUpdatePrice={handleUpdateShipmentPrice} onRequestLoadOrder={handleRequestLoadOrder} onModalStateChange={setIsAnyModalOpen} onDeleteAttachment={handleDeleteShipmentAttachment} branches={branches} stays={stays} tickets={tickets} onUpdateAttachment={handleUpdateShipmentAttachment} onAddAttachments={handleAddShipmentAttachments} onLogout={handleLogout} companyLogo={companyLogo} />} />
           <Route path="/operational-map" element={<OperationalMapPage cargos={cargos} shipments={shipments} clients={clients} products={products} drivers={drivers} vehicles={vehicles} onCreateShipment={handleCreateShipment} currentUser={currentUser} users={users} onModalStateChange={setIsAnyModalOpen} onDeleteAttachment={handleDeleteShipmentAttachment} companyLogo={companyLogo} />} />
-          <Route path="/financial" element={<CommissionsPage shipments={visibleShipments} cargos={cargos} users={users} stays={stays} clients={clients} currentUser={currentUser} />} />
-          <Route path="/reports" element={!can('read', currentUser, 'reports', profilePermissions) ? <Navigate to="/" replace /> : <ReportsPage shipments={visibleShipments} embarcadores={visibleEmbarcadores} cargos={cargos} users={users} currentUser={currentUser} clients={clients} branches={branches} stays={stays} companyLogo={companyLogo} />} />
-          <Route path="/users-register" element={<UsersPage users={users} setUsers={setUsers} onSaveUser={handleSaveUser} currentUser={currentUser} profilePermissions={profilePermissions} onSavePermissions={handleSavePermissions} clients={clients} onDeleteUser={handleDeleteUser} branches={branches} />} />
+          <Route path="/financial" element={<CommissionsPage shipments={visibleShipments} cargos={cargos} users={users} stays={stays} clients={clients} currentUser={currentUser} companyLogo={companyLogo} />} />
+          <Route path="/reports" element={!can('read', currentUser, 'reports', profilePermissions) ? <Navigate to="/" replace /> : <ReportsPage shipments={visibleShipments} embarcadores={visibleEmbarcadores} cargos={cargos} users={users} currentUser={currentUser} clients={clients} branches={branches} stays={stays} companyLogo={companyLogo} products={products} vehicles={vehicles} />} />
+          <Route path="/users-register" element={<UsersPage users={users} setUsers={setUsers} onSaveUser={handleSaveUser} currentUser={currentUser} profilePermissions={profilePermissions} onSavePermissions={handleSavePermissions} clients={clients} onDeleteUser={handleDeleteUser} branches={branches} onlineUserIds={onlineUserIds} />} />
           <Route path="/appearance" element={<AppearancePage currentLogo={companyLogo} onSaveLogo={handleSaveLogo} currentTheme={themeImage} onSaveTheme={handleSaveThemeImage} themeMode={themeMode} onSaveThemeMode={handleSaveThemeMode} />} />
           <Route path="/system-monitor" element={<SystemMonitorPage currentUser={currentUser} profilePermissions={profilePermissions} onSavePermissions={handleSavePermissions} />} />
           <Route path="/shipment-history" element={<ShipmentHistoryPage shipments={visibleShipments} cargos={cargos} drivers={drivers} users={users} currentUser={currentUser} clients={clients} products={products} vehicles={vehicles} onDeleteShipment={handleDeleteShipment} onRevertStatus={handleRevertShipmentStatus} onDeleteAttachment={handleDeleteShipmentAttachment} onUpdatePrice={handleUpdateShipmentPrice} stays={stays} />} />
           <Route path="/load-history" element={<LoadHistoryPage loads={closedLoads} clients={clients} products={products} users={users} currentUser={currentUser} shipments={shipments} onDeleteLoad={handleDeleteCargo} onReactivateLoad={handleReactivateLoad} />} />
+          <Route path="/operational-intelligence" element={!can('read', currentUser, 'operational-intelligence', profilePermissions) ? <Navigate to="/" replace /> : <OperationalIntelligencePage shipments={visibleShipments} cargos={cargos} users={users} currentUser={currentUser} clients={clients} branches={branches} vehicles={vehicles} drivers={drivers} products={products} stays={stays} companyLogo={companyLogo} onUpdatePrice={handleUpdateShipmentPrice} />} />
           <Route path="/layover-calculator" element={<LayoverCalculatorPage currentUser={currentUser} shipments={shipments} cargos={cargos} clients={clients} />} />
           <Route path="/freight-quote" element={<FreightQuotePage currentUser={currentUser} />} />
           <Route path="/tools-history" element={<ToolsHistoryPage currentUser={currentUser} shipments={shipments} cargos={cargos} clients={clients} />} />

@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import Header from '../components/Header';
 import { saveToolStay, getToolClients, saveToolClient, ToolClient, getAllToolClients } from '../utils/toolStorage';
+import { recordEntityAuditLog } from '../utils/auditLog';
 import { User as AppUser, Shipment, Cargo, Client as AppClient, ShipmentStatus, UserProfile } from '../types';
 import { autoFormatInput } from '../utils/formatters';
 import { validateCityFormat, formatCityState } from '../utils/cityUtils';
@@ -223,6 +224,13 @@ export default function LayoverCalculatorPage({ currentUser, shipments, cargos, 
       });
 
       if (saved) {
+        recordEntityAuditLog(
+          'stay',
+          saved.id,
+          currentUser.id,
+          `Cálculo de estadia registrado (${saved.driver}, ${saved.origin} → ${saved.destination}, R$ ${saved.totalValue.toFixed(2)}).`,
+          currentUser.name
+        );
         setSaveSuccess(true);
         setTimeout(() => setSaveSuccess(false), 3000);
       } else {

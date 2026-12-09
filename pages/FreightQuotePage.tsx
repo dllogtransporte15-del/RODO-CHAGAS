@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import Header from '../components/Header';
 import { saveToolQuote, getToolClients, saveToolClient, ToolClient } from '../utils/toolStorage';
+import { recordEntityAuditLog } from '../utils/auditLog';
 import type { User as AppUser } from '../types';
 import { autoFormatInput } from '../utils/formatters';
 import { validateCityFormat, formatCityState } from '../utils/cityUtils';
@@ -333,6 +334,13 @@ export default function FreightQuotePage({ currentUser }: FreightQuotePageProps)
       });
 
       if (saved) {
+        recordEntityAuditLog(
+          'quote',
+          saved.id,
+          currentUser.id,
+          `Cotação de frete registrada (${saved.origin} → ${saved.destination}, Empresa: R$ ${saved.companyTotalFreight.toFixed(2)}).`,
+          currentUser.name
+        );
         setSaveSuccess(true);
         setTimeout(() => setSaveSuccess(false), 3000);
       } else {

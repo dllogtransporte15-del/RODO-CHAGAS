@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { History, ChevronLeft, ChevronRight, ArrowUpDown } from 'lucide-react';
 import type { Vehicle, Owner } from '../types';
+import EntityAuditModal from './EntityAuditModal';
 
 interface VehicleTableProps {
   vehicles: Vehicle[];
@@ -13,6 +14,7 @@ interface VehicleTableProps {
 
 const VehicleTable: React.FC<VehicleTableProps> = ({ vehicles, owners, onEdit, onDelete, onShowHistory }) => {
   const [currentPage, setCurrentPage] = useState(1);
+  const [auditVehicle, setAuditVehicle] = useState<Vehicle | null>(null);
   const itemsPerPage = 50;
 
   const [sortKey, setSortKey] = useState<string>('plate');
@@ -104,6 +106,14 @@ const VehicleTable: React.FC<VehicleTableProps> = ({ vehicles, owners, onEdit, o
                 </td>
                 {(onEdit || onDelete) && (
                   <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                    <button
+                      type="button"
+                      onClick={() => setAuditVehicle(vehicle)}
+                      className="inline-flex items-center p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-600 dark:text-amber-400 border border-amber-500/30 transition-all mr-3 align-middle"
+                      title="Histórico de Edições do Cadastro"
+                    >
+                      <History className="w-3.5 h-3.5" />
+                    </button>
                     {onEdit && <button onClick={() => onEdit(vehicle)} className="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300">Editar</button>}
                     {onDelete && <button onClick={() => onDelete(vehicle.id)} className="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300 ml-4">Excluir</button>}
                   </td>
@@ -140,6 +150,14 @@ const VehicleTable: React.FC<VehicleTableProps> = ({ vehicles, owners, onEdit, o
           </div>
         </div>
       )}
+
+      <EntityAuditModal
+        isOpen={!!auditVehicle}
+        onClose={() => setAuditVehicle(null)}
+        entityType="vehicle"
+        entityId={auditVehicle?.id || null}
+        title={`Histórico do Cadastro — ${auditVehicle?.plate || ''}`}
+      />
     </div>
   );
 };

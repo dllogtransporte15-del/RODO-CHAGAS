@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+﻿import React, { useMemo, useState, useEffect } from 'react';
 import type { Shipment, User, Cargo } from '../../types';
 import { ShipmentStatus, UserProfile, CargoStatus } from '../../types';
 import { DollarSignIcon } from '../icons/DollarSignIcon';
@@ -22,8 +22,12 @@ import {
   Users, 
   CheckCircle2,
   Layers,
-  ArrowRight
+  ArrowRight,
+  Download,
+  FileText
 } from 'lucide-react';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 
 interface SupervisorReportProps {
   shipments: Shipment[];
@@ -31,7 +35,28 @@ interface SupervisorReportProps {
   users: User[];
   stays?: StayRecord[];
   currentUser?: User | null;
+  companyLogo?: string | null;
 }
+
+const isMemberOfLeaderBranchTeam = (leader: User, member: User): boolean => {
+  if (!leader || !member || member.id === leader.id) return false;
+  if (member.leaderId === leader.id) return true;
+  if (leader.branchId) {
+    const excludedProfiles = [
+      UserProfile.Admin,
+      UserProfile.Diretor,
+      UserProfile.Cliente,
+      UserProfile.Motorista,
+      UserProfile.AgenciadorLider,
+    ];
+    if (excludedProfiles.includes(member.profile)) return false;
+    if (member.branchId === leader.branchId) return true;
+    if (member.shipperCommissionScope === 'branch' && member.shipperCommissionBranchId === leader.branchId) {
+      return true;
+    }
+  }
+  return false;
+};
 
 export interface ShipmentCommissionDetail {
   shipment: Shipment;
@@ -104,12 +129,13 @@ const COUNTABLE_STATUSES = [
   ShipmentStatus.Finalizado
 ];
 
-const SupervisorReport: React.FC<SupervisorReportProps> = ({ shipments, cargos, users, stays = [], currentUser }) => {
+const SupervisorReport: React.FC<SupervisorReportProps> = ({ shipments, cargos, users, stays = [], currentUser, companyLogo = null }) => {
   const [selectedUserId, setSelectedUserId] = useState<string>('all');
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [expandedUserIds, setExpandedUserIds] = useState<Record<string, boolean>>({});
-  const [expandedSubTab, setExpandedSubTab] = useState<Record<string, 'fretes' | 'cargos'>>({});
+  const [expandedSubTab, setExpandedSubTab] = useState<Record<string, 'fretes' | 'cargos' | 'equipe'>>({});
+  const [selectedTeamMemberByLeader, setSelectedTeamMemberByLeader] = useState<Record<string, string>>({});
   const [showRuleModal, setShowRuleModal] = useState<boolean>(false);
 
   const toggleExpand = (userId: string) => {
@@ -119,7 +145,7 @@ const SupervisorReport: React.FC<SupervisorReportProps> = ({ shipments, cargos, 
     }));
   };
 
-  const setSubTab = (userId: string, tab: 'fretes' | 'cargos') => {
+  const setSubTab = (userId: string, tab: 'fretes' | 'cargos' | 'equipe') => {
     setExpandedSubTab(prev => ({
       ...prev,
       [userId]: tab
@@ -138,13 +164,18 @@ const SupervisorReport: React.FC<SupervisorReportProps> = ({ shipments, cargos, 
 
     if (currentUser.profile === UserProfile.AgenciadorLider) {
       users
-        .filter(u => u.leaderId === currentUser.id && u.profile === UserProfile.AgenciadorEmbarque)
+        .filter(u => isMemberOfLeaderBranchTeam(currentUser, u))
         .forEach(u => set.add(u.id));
     } else if (currentUser.profile === UserProfile.AgenciadorEmbarque) {
-      if (currentUser.leaderId) {
-        set.add(currentUser.leaderId);
+      const leader = currentUser.leaderId
+        ? users.find(u => u.id === currentUser.leaderId)
+        : currentUser.branchId
+        ? users.find(u => u.profile === UserProfile.AgenciadorLider && u.branchId === currentUser.branchId)
+        : undefined;
+      if (leader) {
+        set.add(leader.id);
         users
-          .filter(u => u.leaderId === currentUser.leaderId && u.profile === UserProfile.AgenciadorEmbarque)
+          .filter(u => isMemberOfLeaderBranchTeam(leader, u))
           .forEach(u => set.add(u.id));
       }
     }
@@ -267,14 +298,14 @@ const SupervisorReport: React.FC<SupervisorReportProps> = ({ shipments, cargos, 
       }
     });
 
-    // Mapeamento de equipes por Líder
+    // Mapeamento de equipes por Líder (inclui vinculados por leaderId e embarcadores pertencentes à mesma filial)
     const leaderTeamMap = new Map<string, Set<string>>();
     users
       .filter(u => u.profile === UserProfile.AgenciadorLider)
       .forEach(leader => {
         const memberIds = new Set<string>();
         users
-          .filter(u => u.leaderId === leader.id && u.profile === UserProfile.AgenciadorEmbarque)
+          .filter(u => isMemberOfLeaderBranchTeam(leader, u))
           .forEach(member => memberIds.add(member.id));
         leaderTeamMap.set(leader.id, memberIds);
       });
@@ -415,8 +446,23 @@ const SupervisorReport: React.FC<SupervisorReportProps> = ({ shipments, cargos, 
         );
 
         if (isLeaderOperator || isTeamOperator) {
-          // CENÁRIO A: Operação Própria ou de Equipe direta -> % s/ Lucro Líquido
-          const rate = respStats.teamRate;
+          // CENÁRIO A: Operação Própria ou de Equipe da Filial -> 25% s/ Lucro Líquido (NUNCA gera 1,5% externo)
+          // Dos 25% da filial, desconta a % do embarcador da equipe (ex: 25% - 15% = 10% líquido para o gestor)
+          const resolvedTeamMemberId = leaderTeam.has(operatorId)
+            ? operatorId
+            : shipment.embarcadorId && leaderTeam.has(shipment.embarcadorId)
+            ? shipment.embarcadorId
+            : shipment.createdById && leaderTeam.has(shipment.createdById)
+            ? shipment.createdById
+            : operatorId;
+          const teamMemberUser = usersMap.get(resolvedTeamMemberId) || operatorUser;
+          const operatorShipperPct =
+            isTeamOperator &&
+            teamMemberUser?.shipperCommissionType === 'net_profit_pct' &&
+            (teamMemberUser.shipperCommissionPercentage ?? 0) > 0
+              ? Number(teamMemberUser.shipperCommissionPercentage)
+              : 0;
+          const rate = Math.max(0, respStats.teamRate - operatorShipperPct);
           const commVal = netProfit > 0 ? netProfit * (rate / 100) : 0;
           respStats.teamShipmentsCount += 1;
           respStats.teamTonnage += tonnage;
@@ -426,7 +472,9 @@ const SupervisorReport: React.FC<SupervisorReportProps> = ({ shipments, cargos, 
           const roleType: 'lider' | 'equipe' | 'externo' = isLeaderOperator ? 'lider' : 'equipe';
           const scenarioTag = isLeaderOperator 
             ? `[Próprio - ${rate}% s/ Lucro]` 
-            : `[Equipe - ${rate}% s/ Lucro]`;
+            : operatorShipperPct > 0
+            ? `[Equipe Filial - ${rate}% Gestor (${respStats.teamRate}% - ${operatorShipperPct}% Emb.)]`
+            : `[Equipe Filial - ${rate}% s/ Lucro]`;
 
           respStats.shipmentDetails.push({
             shipment,
@@ -516,7 +564,21 @@ const SupervisorReport: React.FC<SupervisorReportProps> = ({ shipments, cargos, 
             leaderStat.netProfit += netProfit;
             leaderStat.netRevenue += netRevenue;
 
-            const rate = leaderStat.teamRate;
+            const resolvedTeamMemberId = teamSet.has(operatorId)
+              ? operatorId
+              : shipment.embarcadorId && teamSet.has(shipment.embarcadorId)
+              ? shipment.embarcadorId
+              : shipment.createdById && teamSet.has(shipment.createdById)
+              ? shipment.createdById
+              : operatorId;
+            const teamMemberUser = usersMap.get(resolvedTeamMemberId) || operatorUser;
+            const operatorShipperPct =
+              isTeamOperator &&
+              teamMemberUser?.shipperCommissionType === 'net_profit_pct' &&
+              (teamMemberUser.shipperCommissionPercentage ?? 0) > 0
+                ? Number(teamMemberUser.shipperCommissionPercentage)
+                : 0;
+            const rate = Math.max(0, leaderStat.teamRate - operatorShipperPct);
             const commVal = netProfit > 0 ? netProfit * (rate / 100) : 0;
             leaderStat.teamShipmentsCount += 1;
             leaderStat.teamTonnage += tonnage;
@@ -527,7 +589,9 @@ const SupervisorReport: React.FC<SupervisorReportProps> = ({ shipments, cargos, 
             const roleType: 'lider' | 'equipe' | 'externo' = isLeaderOperator ? 'lider' : 'equipe';
             const scenarioTag = isLeaderOperator 
               ? `[Próprio - ${rate}% s/ Lucro]` 
-              : `[Equipe - ${rate}% s/ Lucro]`;
+              : operatorShipperPct > 0
+              ? `[Equipe Filial - ${rate}% Gestor (${leaderStat.teamRate}% - ${operatorShipperPct}% Emb.)]`
+              : `[Equipe Filial - ${rate}% s/ Lucro]`;
 
             leaderStat.shipmentDetails.push({
               shipment,
@@ -706,6 +770,208 @@ const SupervisorReport: React.FC<SupervisorReportProps> = ({ shipments, cargos, 
 
   const formatCurrency = (val: number) => {
     return (val || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  };
+
+  // Calcula o resumo e comissão individual de cada embarcador da equipe de um Gestor
+  const getTeamMembersBreakdown = (stat: ResponsibleStats) => {
+    const teamShipments = stat.shipmentDetails.filter(d => d.operatorRoleType === 'equipe');
+    const grouped = new Map<
+      string,
+      {
+        memberId: string;
+        memberName: string;
+        memberUser?: User;
+        commissionRuleLabel: string;
+        shipments: { detail: ShipmentCommissionDetail; memberCommission: number }[];
+        totalTonnage: number;
+        totalNetProfit: number;
+        totalMemberCommission: number;
+        totalLeaderCommission: number;
+      }
+    >();
+
+    for (const detail of teamShipments) {
+      const memberUser = usersMap.get(detail.operatorId);
+      const isPctModel =
+        memberUser?.shipperCommissionType === 'net_profit_pct' &&
+        (memberUser.shipperCommissionPercentage ?? 0) > 0;
+      const shipperPct = Number(memberUser?.shipperCommissionPercentage ?? 0);
+      const ratePerTon = memberUser?.shipperCommissionPerTon ?? 2;
+
+      const memberCommission = isPctModel
+        ? detail.netProfit > 0
+          ? detail.netProfit * (shipperPct / 100)
+          : 0
+        : detail.tonnage * ratePerTon;
+
+      const commissionRuleLabel = isPctModel
+        ? `${shipperPct}% s/ Lucro Líquido`
+        : `R$ ${ratePerTon.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/ton`;
+
+      let entry = grouped.get(detail.operatorId);
+      if (!entry) {
+        entry = {
+          memberId: detail.operatorId,
+          memberName: detail.operatorName,
+          memberUser,
+          commissionRuleLabel,
+          shipments: [],
+          totalTonnage: 0,
+          totalNetProfit: 0,
+          totalMemberCommission: 0,
+          totalLeaderCommission: 0,
+        };
+        grouped.set(detail.operatorId, entry);
+      }
+
+      entry.shipments.push({ detail, memberCommission });
+      entry.totalTonnage += detail.tonnage;
+      entry.totalNetProfit += detail.netProfit;
+      entry.totalMemberCommission += memberCommission;
+      entry.totalLeaderCommission += detail.commissionValue;
+    }
+
+    return Array.from(grouped.values()).sort((a, b) => b.totalMemberCommission - a.totalMemberCommission);
+  };
+
+  // Gera PDF oficial da RodoChagas com a logo e o resultado detalhado da comissão do embarcador da equipe
+  const handleExportTeamMemberPDF = (
+    leaderName: string,
+    member: ReturnType<typeof getTeamMembersBreakdown>[number]
+  ) => {
+    const doc = new jsPDF('landscape');
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+
+    // Cabeçalho corporativo RodoChagas (#1D3B8D + faixa laranja #F16421)
+    doc.setFillColor(29, 59, 141);
+    doc.rect(0, 0, pageWidth, 26, 'F');
+    doc.setFillColor(241, 100, 33);
+    doc.rect(0, 26, pageWidth, 2, 'F');
+
+    // Logo da RodoChagas no topo direito
+    if (companyLogo) {
+      try {
+        doc.addImage(companyLogo, 'PNG', pageWidth - 14 - 38, 4.5, 38, 17);
+      } catch (e) {
+        console.warn('Não foi possível renderizar a logo no PDF:', e);
+      }
+    }
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(15);
+    doc.setFont('helvetica', 'bold');
+    doc.text('RODOCHAGAS LOGÍSTICA — COMISSÃO DE EQUIPE', 14, 11);
+
+    doc.setFontSize(9.5);
+    doc.setFont('helvetica', 'normal');
+    doc.text(
+      `Embarcador: ${member.memberName}   |   Gestor: ${leaderName}   |   Regra: ${member.commissionRuleLabel}`,
+      14,
+      19
+    );
+
+    const generatedAt = new Date().toLocaleString('pt-BR');
+    doc.setTextColor(100, 116, 139);
+    doc.setFontSize(8.5);
+    doc.text(`Emitido em: ${generatedAt}`, 14, 34);
+
+    // Cards de resumo executivo
+    const boxY = 38;
+    const boxH = 18;
+    const gap = 5;
+    const boxW = (pageWidth - 28 - gap * 3) / 4;
+
+    const summaryBoxes = [
+      { label: 'EMBARQUES EFETIVADOS', value: String(member.shipments.length), accent: [29, 59, 141] as [number, number, number] },
+      { label: 'VOLUME TOTAL', value: `${member.totalTonnage.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} ton`, accent: [15, 23, 42] as [number, number, number] },
+      { label: 'LUCRO LÍQUIDO GERADO', value: formatCurrency(member.totalNetProfit), accent: [15, 118, 110] as [number, number, number] },
+      { label: 'COMISSÃO DO EMBARCADOR', value: formatCurrency(member.totalMemberCommission), accent: [241, 100, 33] as [number, number, number] },
+    ];
+
+    summaryBoxes.forEach((box, idx) => {
+      const x = 14 + idx * (boxW + gap);
+      doc.setFillColor(248, 250, 252);
+      doc.setDrawColor(226, 232, 240);
+      doc.roundedRect(x, boxY, boxW, boxH, 2.5, 2.5, 'FD');
+
+      doc.setFontSize(7.5);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(100, 116, 139);
+      doc.text(box.label, x + 4, boxY + 6);
+
+      doc.setFontSize(12);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(box.accent[0], box.accent[1], box.accent[2]);
+      doc.text(box.value, x + 4, boxY + 14);
+    });
+
+    // Tabela detalhada dos embarques do embarcador da equipe
+    const tableBody = member.shipments.map(({ detail, memberCommission }) => {
+      const dateStr = detail.shipment.scheduledDate
+        ? detail.shipment.scheduledDate.split('-').reverse().join('/')
+        : new Date(detail.shipment.createdAt).toLocaleDateString('pt-BR');
+      return [
+        `#${detail.cargo.sequenceId}`,
+        detail.shipment.horsePlate || detail.shipment.id,
+        dateStr,
+        `${detail.cargo.origin} -> ${detail.cargo.destination}`,
+        `${detail.tonnage.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} t`,
+        formatCurrency(detail.grossCompanyFreight),
+        formatCurrency(detail.netProfit),
+        member.commissionRuleLabel,
+        formatCurrency(memberCommission),
+      ];
+    });
+
+    autoTable(doc, {
+      startY: boxY + boxH + 6,
+      head: [['Carga', 'Placa', 'Data', 'Rota', 'Volume', 'Frete Empresa', 'Lucro Líquido', 'Regra', 'Comissão']],
+      body: tableBody,
+      foot: [[
+        'TOTAL',
+        `${member.shipments.length} emb.`,
+        '',
+        '',
+        `${member.totalTonnage.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} t`,
+        formatCurrency(member.shipments.reduce((s, i) => s + i.detail.grossCompanyFreight, 0)),
+        formatCurrency(member.totalNetProfit),
+        '',
+        formatCurrency(member.totalMemberCommission),
+      ]],
+      theme: 'striped',
+      headStyles: {
+        fillColor: [29, 59, 141],
+        textColor: [255, 255, 255],
+        fontSize: 8,
+        fontStyle: 'bold',
+      },
+      footStyles: {
+        fillColor: [241, 245, 249],
+        textColor: [15, 23, 42],
+        fontSize: 8.5,
+        fontStyle: 'bold',
+      },
+      styles: {
+        fontSize: 8,
+        cellPadding: 2.5,
+      },
+      columnStyles: {
+        4: { halign: 'right' },
+        5: { halign: 'right' },
+        6: { halign: 'right' },
+        8: { halign: 'right', fontStyle: 'bold', textColor: [21, 128, 61] },
+      },
+    });
+
+    // Rodapé
+    doc.setFontSize(8);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(148, 163, 184);
+    doc.text('Rodochagas Logística — Demonstrativo Detalhado de Comissão de Equipe', 14, pageHeight - 8);
+
+    const safeName = member.memberName.replace(/[^a-zA-Z0-9]/g, '_').toLowerCase();
+    doc.save(`comissao_equipe_${safeName}_${new Date().toISOString().split('T')[0]}.pdf`);
   };
 
   const getProfileBadgeColor = (profile: UserProfile | string) => {
@@ -1150,7 +1416,7 @@ const SupervisorReport: React.FC<SupervisorReportProps> = ({ shipments, cargos, 
                                   </span>
                                 </div>
 
-                                <div className="flex items-center gap-2 p-1 bg-gray-100 dark:bg-gray-700/60 rounded-xl">
+                                <div className="flex flex-wrap items-center gap-2 p-1 bg-gray-100 dark:bg-gray-700/60 rounded-xl">
                                   <button
                                     type="button"
                                     onClick={() => setSubTab(stat.user.id, 'fretes')}
@@ -1173,6 +1439,24 @@ const SupervisorReport: React.FC<SupervisorReportProps> = ({ shipments, cargos, 
                                   >
                                     Resumo por Cargas ({stat.cargos.length})
                                   </button>
+                                  {stat.isLeader && (() => {
+                                    const teamBreakdown = getTeamMembersBreakdown(stat);
+                                    if (teamBreakdown.length === 0) return null;
+                                    return (
+                                      <button
+                                        type="button"
+                                        onClick={() => setSubTab(stat.user.id, 'equipe')}
+                                        className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                                          currentSubTab === 'equipe'
+                                            ? 'bg-[#1D3B8D] text-white shadow-xs'
+                                            : 'text-indigo-600 dark:text-indigo-300 hover:bg-white/60 dark:hover:bg-gray-800/60'
+                                        }`}
+                                      >
+                                        <Users className="w-3.5 h-3.5" />
+                                        Resultado da Equipe ({teamBreakdown.length})
+                                      </button>
+                                    );
+                                  })()}
                                 </div>
                               </div>
 
@@ -1337,6 +1621,182 @@ const SupervisorReport: React.FC<SupervisorReportProps> = ({ shipments, cargos, 
                                   )}
                                 </div>
                               )}
+
+                              {/* SUB-ABA 3: RESULTADO DA EQUIPE DO GESTOR (LISTAGEM + PDF RODOCHAGAS) */}
+                              {currentSubTab === 'equipe' && stat.isLeader && (() => {
+                                const teamBreakdown = getTeamMembersBreakdown(stat);
+                                const activeMemberId =
+                                  selectedTeamMemberByLeader[stat.user.id] &&
+                                  teamBreakdown.some(m => m.memberId === selectedTeamMemberByLeader[stat.user.id])
+                                    ? selectedTeamMemberByLeader[stat.user.id]
+                                    : teamBreakdown[0]?.memberId;
+                                const activeMember = teamBreakdown.find(m => m.memberId === activeMemberId) || null;
+
+                                if (teamBreakdown.length === 0) {
+                                  return (
+                                    <p className="text-xs text-gray-400 italic py-4 text-center">
+                                      Nenhum embarque operado por embarcadores da equipe neste período.
+                                    </p>
+                                  );
+                                }
+
+                                return (
+                                  <div className="space-y-4">
+                                    {/* Cards de cada Embarcador da Equipe */}
+                                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                                      {teamBreakdown.map(member => {
+                                        const isSelected = activeMember?.memberId === member.memberId;
+                                        return (
+                                          <div
+                                            key={member.memberId}
+                                            onClick={() =>
+                                              setSelectedTeamMemberByLeader(prev => ({
+                                                ...prev,
+                                                [stat.user.id]: member.memberId,
+                                              }))
+                                            }
+                                            className={`rounded-xl p-3.5 border transition-all cursor-pointer ${
+                                              isSelected
+                                                ? 'bg-[#1D3B8D]/10 dark:bg-[#1D3B8D]/25 border-[#1D3B8D] dark:border-blue-400 ring-1 ring-[#1D3B8D]/30'
+                                                : 'bg-gray-50/80 dark:bg-gray-900/50 border-gray-200 dark:border-gray-700 hover:border-indigo-400/60'
+                                            }`}
+                                          >
+                                            <div className="flex items-start justify-between gap-2 mb-2.5">
+                                              <div>
+                                                <div className="flex items-center gap-1.5">
+                                                  <span className="font-bold text-sm text-gray-900 dark:text-white">
+                                                    {member.memberName}
+                                                  </span>
+                                                  <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700">
+                                                    Equipe
+                                                  </span>
+                                                </div>
+                                                <div className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
+                                                  Regra: {member.commissionRuleLabel}
+                                                </div>
+                                              </div>
+                                              <button
+                                                type="button"
+                                                onClick={e => {
+                                                  e.stopPropagation();
+                                                  handleExportTeamMemberPDF(stat.user.name, member);
+                                                }}
+                                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#F16421] hover:bg-[#D1541C] text-white text-[11px] font-bold shadow-xs transition-colors shrink-0"
+                                                title="Gerar PDF oficial RodoChagas da comissão deste embarcador"
+                                              >
+                                                <Download className="w-3.5 h-3.5" />
+                                                PDF
+                                              </button>
+                                            </div>
+
+                                            <div className="grid grid-cols-3 gap-2 pt-2.5 border-t border-gray-200/70 dark:border-gray-700/70 text-xs">
+                                              <div>
+                                                <div className="text-[10px] text-gray-400 uppercase font-semibold">Fretes</div>
+                                                <div className="font-bold text-gray-900 dark:text-white">
+                                                  {member.shipments.length} ({member.totalTonnage.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}t)
+                                                </div>
+                                              </div>
+                                              <div>
+                                                <div className="text-[10px] text-gray-400 uppercase font-semibold">Com. Embarcador</div>
+                                                <div className="font-black text-[#F16421]">
+                                                  {formatCurrency(member.totalMemberCommission)}
+                                                </div>
+                                              </div>
+                                              <div className="text-right">
+                                                <div className="text-[10px] text-gray-400 uppercase font-semibold">Com. Gestor</div>
+                                                <div className="font-black text-emerald-600 dark:text-emerald-400">
+                                                  {formatCurrency(member.totalLeaderCommission)}
+                                                </div>
+                                              </div>
+                                            </div>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+
+                                    {/* Listagem Detalhada dos Embarques do Embarcador Selecionado */}
+                                    {activeMember && (
+                                      <div className="rounded-xl border border-gray-200/80 dark:border-gray-700/80 overflow-hidden">
+                                        <div className="px-4 py-3 bg-gray-50 dark:bg-gray-900/70 border-b border-gray-200/70 dark:border-gray-700/70 flex flex-wrap items-center justify-between gap-2">
+                                          <div className="flex items-center gap-2">
+                                            <FileText className="w-4 h-4 text-[#1D3B8D] dark:text-blue-400" />
+                                            <span className="text-xs font-extrabold uppercase tracking-wider text-gray-800 dark:text-gray-100">
+                                              Embarques de {activeMember.memberName} ({activeMember.shipments.length})
+                                            </span>
+                                          </div>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleExportTeamMemberPDF(stat.user.name, activeMember)}
+                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1D3B8D] hover:bg-[#142B6A] text-white text-xs font-bold transition-colors"
+                                          >
+                                            <Download className="w-3.5 h-3.5" />
+                                            Gerar PDF RodoChagas ({activeMember.memberName.split(' ')[0]})
+                                          </button>
+                                        </div>
+
+                                        <div className="overflow-x-auto">
+                                          <table className="w-full text-left text-xs">
+                                            <thead>
+                                              <tr className="border-b border-gray-200/70 dark:border-gray-700/70 text-gray-400 uppercase text-[10px] font-bold">
+                                                <th className="py-2.5 px-3">#Seq / Placa</th>
+                                                <th className="py-2.5 px-3">Data</th>
+                                                <th className="py-2.5 px-3">Rota</th>
+                                                <th className="py-2.5 px-3 text-right">Volume</th>
+                                                <th className="py-2.5 px-3 text-right">Lucro Líquido</th>
+                                                <th className="py-2.5 px-3 text-center">Regra Embarcador</th>
+                                                <th className="py-2.5 px-3 text-right text-[#F16421] font-black">Com. Embarcador</th>
+                                                <th className="py-2.5 px-3 text-right text-emerald-600 dark:text-emerald-400 font-black">Com. Gestor</th>
+                                              </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-gray-100 dark:divide-gray-700/60 font-medium">
+                                              {activeMember.shipments.map(({ detail, memberCommission }, idx) => {
+                                                const dateStr = detail.shipment.scheduledDate
+                                                  ? detail.shipment.scheduledDate.split('-').reverse().join('/')
+                                                  : new Date(detail.shipment.createdAt).toLocaleDateString('pt-BR');
+                                                return (
+                                                  <tr key={`${detail.shipment.id}-${idx}`} className="hover:bg-gray-50/60 dark:hover:bg-gray-700/30">
+                                                    <td className="py-2.5 px-3 whitespace-nowrap">
+                                                      <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                                                        #{detail.cargo.sequenceId}
+                                                      </span>
+                                                      <span className="text-[10px] text-gray-400 block font-mono">
+                                                        {detail.shipment.horsePlate || detail.shipment.id}
+                                                      </span>
+                                                    </td>
+                                                    <td className="py-2.5 px-3 whitespace-nowrap text-gray-600 dark:text-gray-300">
+                                                      {dateStr}
+                                                    </td>
+                                                    <td className="py-2.5 px-3 whitespace-nowrap text-gray-800 dark:text-gray-200">
+                                                      {detail.cargo.origin} <span className="text-gray-400">→</span> {detail.cargo.destination}
+                                                    </td>
+                                                    <td className="py-2.5 px-3 text-right whitespace-nowrap text-gray-700 dark:text-gray-300 font-semibold">
+                                                      {detail.tonnage.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} ton
+                                                    </td>
+                                                    <td className="py-2.5 px-3 text-right whitespace-nowrap font-bold text-gray-900 dark:text-white">
+                                                      {formatCurrency(detail.netProfit)}
+                                                    </td>
+                                                    <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                                                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                                                        {activeMember.commissionRuleLabel}
+                                                      </span>
+                                                    </td>
+                                                    <td className="py-2.5 px-3 text-right whitespace-nowrap font-black text-[#F16421]">
+                                                      {formatCurrency(memberCommission)}
+                                                    </td>
+                                                    <td className="py-2.5 px-3 text-right whitespace-nowrap font-black text-emerald-600 dark:text-emerald-400">
+                                                      {formatCurrency(detail.commissionValue)}
+                                                    </td>
+                                                  </tr>
+                                                );
+                                              })}
+                                            </tbody>
+                                          </table>
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                             </div>
                           </td>
                         </tr>

@@ -5,16 +5,16 @@ import type { HistoryLog, User } from '../types';
 interface HistoryModalProps {
   isOpen: boolean;
   onClose: () => void;
-  history: HistoryLog[];
-  users: User[];
+  history: (HistoryLog & { userName?: string })[];
+  users?: User[];
   title: string;
 }
 
-const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, history, users, title }) => {
+const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, history, users = [], title }) => {
   if (!isOpen) return null;
 
-  const getUserName = (userId: string) => {
-    return users.find(u => u.id === userId)?.name || 'Usuário Desconhecido';
+  const getUserName = (log: HistoryLog & { userName?: string }) => {
+    return users.find(u => u.id === log.userId)?.name || log.userName || 'Usuário Desconhecido';
   };
 
   const formatDate = (timestamp: string) => {
@@ -39,7 +39,7 @@ const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, history, u
                 <li key={log.id} className="mb-6 ml-4">
                   <div className="absolute w-3 h-3 bg-gray-200 rounded-full mt-1.5 -left-1.5 border border-white dark:border-gray-900 dark:bg-gray-700"></div>
                   <time className="mb-1 text-sm font-normal leading-none text-gray-400 dark:text-gray-500">
-                    {formatDate(log.timestamp)} por {getUserName(log.userId)}
+                    {formatDate(log.timestamp)} por {getUserName(log)}
                   </time>
                   <p className="text-base font-normal text-gray-700 dark:text-gray-300">{log.description}</p>
                 </li>

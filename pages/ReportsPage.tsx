@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import Header from '../components/Header';
-import type { Shipment, User, Cargo, Client, Branch } from '../types';
+import type { Shipment, User, Cargo, Client, Branch, Product, Vehicle } from '../types';
 import { UserProfile, ShipmentStatus, DailyScheduleType, CargoStatus } from '../types';
 import { BriefcaseIcon } from '../components/icons/BriefcaseIcon';
 import { ShipIcon } from '../components/icons/ShipIcon';
@@ -30,11 +30,13 @@ interface ReportsPageProps {
   branches: Branch[];
   stays?: StayRecord[];
   companyLogo?: string | null;
+  products?: Product[];
+  vehicles?: Vehicle[];
 }
 
 type ActiveReport = 'comercial' | 'embarcadores' | 'clientes' | 'vendedores' | 'tempo-operacao' | 'filiais' | 'estadias' | 'previsao-demandas';
 
-const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, cargos, users, currentUser, clients, branches, stays = [], companyLogo }) => {
+const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, cargos, users, currentUser, clients, branches, stays = [], companyLogo, products = [], vehicles = [] }) => {
   const [activeReport, setActiveReport] = useState<ActiveReport>('comercial');
   const [loadingStays, setLoadingStays] = useState(false);
   
@@ -364,11 +366,11 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
   const renderReport = () => {
     switch(activeReport) {
       case 'comercial':
-        return <SupervisorReport shipments={filteredShipments} cargos={scopedCargos} users={users} stays={stays} currentUser={currentUser} />;
+        return <SupervisorReport shipments={filteredShipments} cargos={scopedCargos} users={users} stays={stays} currentUser={currentUser} companyLogo={companyLogo} />;
       case 'embarcadores':
-        return <ShipperReport shipments={filteredShipments} cargos={scopedCargos} clients={clients} users={scopedUsers} currentUser={currentUser} companyLogo={companyLogo} />;
+        return <ShipperReport shipments={filteredShipments} cargos={scopedCargos} clients={clients} users={scopedUsers} currentUser={currentUser} companyLogo={companyLogo} products={products} vehicles={vehicles} stays={stays} branches={branches} />;
       case 'clientes':
-        return <ClientReport shipments={filteredShipments} cargos={scopedCargos} clients={clients} stays={stays} companyLogo={companyLogo} />;
+        return <ClientReport shipments={filteredShipments} cargos={scopedCargos} clients={clients} stays={stays} companyLogo={companyLogo} products={products} vehicles={vehicles} users={scopedUsers} currentUser={currentUser} />;
       case 'vendedores':
         return <ExternalSalespersonReport shipments={filteredShipments} cargos={scopedCargos} />;
       case 'tempo-operacao':

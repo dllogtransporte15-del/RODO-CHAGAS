@@ -38,6 +38,7 @@ const PAGE_NAMES: Record<Page, string> = {
   'freight-offers-history': 'Histórico de Ofertas',
   'branches': 'Filiais',
   'system-monitor': 'Monitoramento do Sistema',
+  'operational-intelligence': 'Inteligência Operacional',
 };
 
 const CATEGORIES = [
@@ -47,13 +48,13 @@ const CATEGORIES = [
   { name: 'Relatórios', pages: ['reports'] as Page[] },
   { name: 'Cadastros', pages: ['clients', 'owners', 'embarcadores', 'drivers', 'vehicles', 'products', 'shippers-receivers', 'users-register', 'branches'] as Page[] },
   { name: 'Configurações', pages: ['appearance'] as Page[] },
-  { name: 'Ferramentas', pages: ['layover-calculator', 'freight-quote', 'ai-assistant', 'freight-offers-history', 'tools-history', 'system-monitor'] as Page[] }
+  { name: 'Ferramentas', pages: ['operational-intelligence', 'layover-calculator', 'freight-quote', 'ai-assistant', 'freight-offers-history', 'tools-history', 'system-monitor'] as Page[] }
 ];
 
 const READ_ONLY_PAGES = [
   'dashboard', 'reports', 'appearance', 'ai-assistant', 
   'operational-map', 'shipment-history', 'load-history', 
-  'tools-history', 'freight-offers-history', 'system-monitor'
+  'tools-history', 'freight-offers-history', 'system-monitor', 'operational-intelligence'
 ] as Page[];
 
 const PERMISSION_NAMES: Record<keyof CrudPermissions, string> = {

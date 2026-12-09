@@ -4,9 +4,12 @@ import Header from '../components/Header';
 import UserTable from '../components/UserTable';
 import UserFormModal from '../components/UserFormModal';
 import PermissionsModal from '../components/PermissionsModal';
+import HistoryModal from '../components/HistoryModal';
+import UserAccessModal from '../components/UserAccessModal';
 import type { User, ProfilePermissions, Client, Branch } from '../types';
 import { UserProfile } from '../types';
 import { can } from '../auth';
+import { useToast } from '../hooks/useToast';
 
 interface UsersPageProps {
   users: User[];
@@ -18,12 +21,16 @@ interface UsersPageProps {
   clients: Client[];
   onDeleteUser: (userId: string) => void;
   branches: Branch[];
+  onlineUserIds?: Set<string>;
 }
 
-const UsersPage: React.FC<UsersPageProps> = ({ users, setUsers, onSaveUser, currentUser, profilePermissions, onSavePermissions, clients, onDeleteUser, branches }) => {
+const UsersPage: React.FC<UsersPageProps> = ({ users, setUsers, onSaveUser, currentUser, profilePermissions, onSavePermissions, clients, onDeleteUser, branches, onlineUserIds }) => {
+  const { showToast } = useToast();
   const [isUserModalOpen, setIsUserModalOpen] = useState(false);
   const [isPermissionsModalOpen, setIsPermissionsModalOpen] = useState(false);
   const [userToEdit, setUserToEdit] = useState<User | null>(null);
+  const [historyUser, setHistoryUser] = useState<User | null>(null);
+  const [accessUser, setAccessUser] = useState<User | null>(null);
 
   const canCreateUser = can('create', currentUser, 'users-register', profilePermissions);
   const canUpdateUser = can('update', currentUser, 'users-register', profilePermissions);
@@ -44,6 +51,31 @@ const UsersPage: React.FC<UsersPageProps> = ({ users, setUsers, onSaveUser, curr
   const handleSaveUser = (user: User | Omit<User, 'id'>) => {
     onSaveUser(user);
     handleCloseUserModal();
+  };
+
+  const handleCopyAccess = async (user: User) => {
+    await onSaveUser({
+      ...user,
+      password: 'Rodo2026',
+      requirePasswordChange: true,
+    });
+
+    const accessUrl = window.location.origin;
+    const accessText = [
+      `Olá ${user.name}! Seguem seus dados de acesso ao sistema Rodo Chagas:`,
+      `Link: ${accessUrl}`,
+      `E-mail / Login: ${user.email}`,
+      `Senha temporária: Rodo2026`,
+      ``,
+      `Ao acessar, será solicitado que você crie uma nova senha pessoal.`
+    ].join('\n');
+
+    try {
+      await navigator.clipboard.writeText(accessText);
+      showToast('Acesso copiado! A senha foi resetada para "Rodo2026" (troca obrigatória no próximo login).', 'success');
+    } catch {
+      showToast('Senha resetada para "Rodo2026", mas não foi possível copiar automaticamente para a área de transferência.', 'warning');
+    }
   };
 
   return (
@@ -73,6 +105,29 @@ const UsersPage: React.FC<UsersPageProps> = ({ users, setUsers, onSaveUser, curr
         users={users} 
         onEdit={canUpdateUser ? handleEditUser : undefined} 
         onDelete={canDeleteUser ? handleDeleteUser : undefined} 
+        onCopyAccess={canUpdateUser ? handleCopyAccess : undefined}
+        onShowHistory={(u) => setHistoryUser(u)}
+        onShowAccess={(u) => setAccessUser(u)}
+        onlineUserIds={onlineUserIds}
+      />
+
+      <HistoryModal
+        isOpen={!!historyUser}
+        onClose={() => setHistoryUser(null)}
+        history={historyUser?.history || []}
+        users={users}
+        title={`Histórico de Edições — ${historyUser?.name || ''}`}
+      />
+
+      <UserAccessModal
+        isOpen={!!accessUser}
+        onClose={() => setAccessUser(null)}
+        user={accessUser}
+        isOnline={
+          !!accessUser &&
+          (Boolean(onlineUserIds?.has(accessUser.id)) ||
+            Boolean(accessUser.lastSeenAt && Date.now() - new Date(accessUser.lastSeenAt).getTime() < 2 * 60 * 1000))
+        }
       />
 
       <UserFormModal

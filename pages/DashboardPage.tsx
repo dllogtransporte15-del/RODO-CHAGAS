@@ -398,8 +398,23 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
       // Cenário A (Equipe / Próprio): teamRate% (padrão 25%) sobre Lucro Líquido
       // Cenário B (Comercial Externo): externalRate% (padrão 1,5%) sobre Lucro Líquido de cargas sob sua responsabilidade comercial operadas por terceiros
       const teamMemberIds = new Set<string>();
+      const excludedBranchProfiles = [
+        UserProfile.Admin,
+        UserProfile.Diretor,
+        UserProfile.Cliente,
+        UserProfile.Motorista,
+        UserProfile.AgenciadorLider,
+      ];
       users
-        .filter(u => u.leaderId === currentUser.id && u.profile === UserProfile.AgenciadorEmbarque)
+        .filter(u => {
+          if (u.id === currentUser.id) return false;
+          if (u.leaderId === currentUser.id) return true;
+          if (currentUser.branchId && !excludedBranchProfiles.includes(u.profile)) {
+            if (u.branchId === currentUser.branchId) return true;
+            if (u.shipperCommissionScope === 'branch' && u.shipperCommissionBranchId === currentUser.branchId) return true;
+          }
+          return false;
+        })
         .forEach(u => teamMemberIds.add(u.id));
 
       const teamRate = currentUser.leaderProfitCommissionRate !== undefined ? Number(currentUser.leaderProfitCommissionRate) : 25;
@@ -464,7 +479,22 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
 
         if (netProfit > 0) {
           if (isLeaderOperator || isTeamOperator) {
-            gestorCommissionTotal += netProfit * (teamRate / 100);
+            const resolvedMemberId = teamMemberIds.has(operatorId)
+              ? operatorId
+              : s.embarcadorId && teamMemberIds.has(s.embarcadorId)
+              ? s.embarcadorId
+              : s.createdById && teamMemberIds.has(s.createdById)
+              ? s.createdById
+              : operatorId;
+            const memberUser = users.find(u => u.id === resolvedMemberId);
+            const memberPct =
+              isTeamOperator &&
+              memberUser?.shipperCommissionType === 'net_profit_pct' &&
+              (memberUser.shipperCommissionPercentage ?? 0) > 0
+                ? Number(memberUser.shipperCommissionPercentage)
+                : 0;
+            const effectiveRate = Math.max(0, teamRate - memberPct);
+            gestorCommissionTotal += netProfit * (effectiveRate / 100);
           } else if (isCommercialForCargo) {
             gestorCommissionTotal += netProfit * (externalRate / 100);
           }

@@ -6,6 +6,8 @@ import { formatWeightPtBr } from '../utils';
 import { useToast } from '../hooks/useToast';
 import { X } from 'lucide-react';
 import { getShipmentAttachmentUrl } from '../lib/db';
+import AdvanceDocumentAuditPanel from './AdvanceDocumentAuditPanel';
+import TonnageInput from './TonnageInput';
 
 interface AttachmentModalProps {
   isOpen: boolean;
@@ -459,14 +461,27 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({ isOpen, onClose, onSa
                             <FileInput label={documentName} files={singleFiles} onFileChange={(f) => setSingleFiles(f ? Array.from(f) : [])} />
                             <div>
                                 <label className="block text-sm font-medium mb-1">Toneladas Carregadas</label>
-                                <input type="number" step="0.01" value={loadedTonnage} onChange={(e) => setLoadedTonnage(e.target.value === '' ? '' : Number(e.target.value))} className="w-full p-2 border rounded dark:bg-gray-700 dark:border-gray-600" />
+                                <TonnageInput
+                                    value={loadedTonnage}
+                                    onChange={(val) => setLoadedTonnage(val)}
+                                    placeholder="Ex: 50,00"
+                                    className="w-full p-2 border rounded dark:bg-gray-700 dark:border-gray-600"
+                                />
                             </div>
                         </div>
 
                     </div>
                 ) : shipment.status === ShipmentStatus.AguardandoAdiantamento ? (
-                    <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                        <FileInput label={documentName} files={singleFiles} onFileChange={(f) => setSingleFiles(f ? Array.from(f) : [])} />
+                    <div className="space-y-4">
+                        <AdvanceDocumentAuditPanel
+                            shipment={shipment}
+                            cargo={cargo}
+                            currentAdvanceValue={Number(advanceValue || 0)}
+                            currentAdvancePercentage={Number(advancePercentage || 0)}
+                            currentTollValue={Number(tollValue || 0)}
+                        />
+                        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                            <FileInput label={documentName} files={singleFiles} onFileChange={(f) => setSingleFiles(f ? Array.from(f) : [])} />
                         <div>
                             <label className="block text-sm font-medium mb-1">Valor pago no tag</label>
                             <input 
@@ -498,18 +513,17 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({ isOpen, onClose, onSa
                             />
                         </div>
                     </div>
+                    </div>
                 ) : shipment.status === ShipmentStatus.AguardandoDescarga ? (
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <FileInput label={documentName} files={singleFiles} onFileChange={(f) => setSingleFiles(f ? Array.from(f) : [])} />
                         <div>
                             <label className="block text-sm font-medium mb-1">Peso Descarregado (Ton)</label>
-                            <input 
-                                type="number" 
-                                step="0.01" 
-                                value={unloadedTonnage} 
-                                onChange={(e) => setUnloadedTonnage(e.target.value === '' ? '' : Number(e.target.value))} 
+                            <TonnageInput
+                                value={unloadedTonnage}
+                                onChange={(val) => setUnloadedTonnage(val)}
                                 className="w-full p-2 border rounded dark:bg-gray-700 dark:border-gray-600"
-                                placeholder="Informe o peso conforme ticket"
+                                placeholder="Ex: 50,00 (use vírgula)"
                             />
                         </div>
                     </div>

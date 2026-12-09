@@ -472,9 +472,20 @@ export const OptimizedShipmentsBoard: React.FC<OptimizedShipmentsBoardProps> = (
                         >
                           <div className="flex items-center justify-between gap-2 mb-1.5">
                             <div className="flex items-center gap-1.5">
-                              <span className="font-mono text-xs font-bold text-primary dark:text-blue-400">
-                                {shipment.id}
-                              </span>
+                              {onShowDetails ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onShowDetails(shipment)}
+                                  className="font-mono text-xs font-bold text-primary dark:text-blue-400 hover:underline text-left cursor-pointer"
+                                  title="Abrir Detalhes do Embarque"
+                                >
+                                  {shipment.id}
+                                </button>
+                              ) : (
+                                <span className="font-mono text-xs font-bold text-primary dark:text-blue-400">
+                                  {shipment.id}
+                                </span>
+                              )}
                               <span 
                                 className={`px-1.5 py-0.5 text-[10px] font-bold rounded border ${
                                   isFirstPlate 

@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import type { Shipment, Cargo, Client } from '../../types';
+import type { Shipment, Cargo, Client, Product, Vehicle, User } from '../../types';
 import { ShipmentStatus } from '../../types';
 import { DollarSignIcon } from '../icons/DollarSignIcon';
 import { PackageIcon } from '../icons/PackageIcon';
@@ -8,6 +8,7 @@ import { Download, List, X, Filter } from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import MultiSelectDropdown from '../MultiSelectDropdown';
+import ShipmentDetailsModal from '../ShipmentDetailsModal';
 
 interface ClientReportProps {
   shipments: Shipment[];
@@ -15,6 +16,10 @@ interface ClientReportProps {
   clients: Client[];
   stays?: StayRecord[];
   companyLogo?: string | null;
+  products?: Product[];
+  vehicles?: Vehicle[];
+  users?: User[];
+  currentUser?: User | null;
 }
 
 interface ClientStats {
@@ -44,8 +49,9 @@ const StatCard: React.FC<{ title: string, value: string | number, icon: React.Re
 };
 
 
-const ClientReport: React.FC<ClientReportProps> = ({ shipments, cargos, clients, stays = [], companyLogo }) => {
+const ClientReport: React.FC<ClientReportProps> = ({ shipments, cargos, clients, stays = [], companyLogo, products = [], vehicles = [], users = [], currentUser = null }) => {
   const [showListModal, setShowListModal] = useState(false);
+  const [selectedShipmentForDetails, setSelectedShipmentForDetails] = useState<Shipment | null>(null);
   const [selectedClientId, setSelectedClientId] = useState<string | 'ALL'>('ALL');
   const [filterModalStatus, setFilterModalStatus] = useState<string[]>([]);
   const [filterModalOrigin, setFilterModalOrigin] = useState<string[]>([]);
@@ -564,7 +570,14 @@ const ClientReport: React.FC<ClientReportProps> = ({ shipments, cargos, clients,
                                   return (
                                       <tr key={shipment.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
                                           <td className="px-6 py-4 whitespace-nowrap">
-                                              <div className="text-sm font-bold text-gray-900 dark:text-white">{shipment.id}</div>
+                                              <button
+                                                  type="button"
+                                                  onClick={() => setSelectedShipmentForDetails(shipment)}
+                                                  className="text-sm font-bold text-primary dark:text-blue-400 hover:underline text-left cursor-pointer"
+                                                  title="Abrir detalhes do embarque"
+                                              >
+                                                  {shipment.id}
+                                              </button>
                                               <div className="text-sm text-gray-500 dark:text-gray-400 mt-1">{shipment.driverName}</div>
                                           </td>
                                           <td className="px-6 py-4 whitespace-nowrap">
@@ -647,6 +660,19 @@ const ClientReport: React.FC<ClientReportProps> = ({ shipments, cargos, clients,
               </div>
           </div>
       )}
+
+      <ShipmentDetailsModal
+        isOpen={!!selectedShipmentForDetails}
+        onClose={() => setSelectedShipmentForDetails(null)}
+        shipment={selectedShipmentForDetails}
+        cargo={selectedShipmentForDetails ? cargos.find(c => c.id === selectedShipmentForDetails.cargoId) : undefined}
+        currentUser={currentUser}
+        clients={clients}
+        products={products}
+        vehicles={vehicles}
+        users={users}
+        companyLogo={companyLogo}
+      />
     </div>
   );
 };

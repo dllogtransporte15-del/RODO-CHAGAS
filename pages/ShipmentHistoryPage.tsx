@@ -37,8 +37,17 @@ const ShipmentHistoryPage: React.FC<ShipmentHistoryPageProps> = ({ shipments, ca
   const [endDate, setEndDate] = useState<string>('');
   const [marginOperator, setMarginOperator] = useState<'>' | '<' | ''>('');
   const [marginValue, setMarginValue] = useState<string>('');
+  const [idSearch, setIdSearch] = useState<string>('');
+  const [filterPlate, setFilterPlate] = useState<string[]>([]);
+  const [filterName, setFilterName] = useState<string[]>([]);
+  const [filterOrigin, setFilterOrigin] = useState<string[]>([]);
+  const [filterDest, setFilterDest] = useState<string[]>([]);
+  const [filterClient, setFilterClient] = useState<string[]>([]);
+  const [sortKey, setSortKey] = useState<string>('default');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
 
   const cargoMap = useMemo(() => new Map(cargos.map(c => [c.id, c])), [cargos]);
+  const clientMap = useMemo(() => new Map(clients.map(c => [c.id, c.nomeFantasia || 'N/A'])), [clients]);
 
   const calculateMargin = (s: Shipment) => {
     const cargo = cargoMap.get(s.cargoId);
@@ -65,28 +74,51 @@ const ShipmentHistoryPage: React.FC<ShipmentHistoryPageProps> = ({ shipments, ca
   }, [shipments, selectedShipment]);
 
   const filteredShipments = useMemo(() => {
+    const normalizedSearch = idSearch.trim().toLowerCase().replace(/^#/, '');
     return shipments.filter(shipment => {
-        const matchesStatus = shipment.status === activeStatus;
-        let matchesDate = true;
-        
-        if (startDate) {
-            matchesDate = matchesDate && shipment.scheduledDate >= startDate;
-        }
-        if (endDate) {
-            matchesDate = matchesDate && shipment.scheduledDate <= endDate;
+        if (shipment.status !== activeStatus) return false;
+        const cargo = cargoMap.get(shipment.cargoId);
+
+        if (normalizedSearch) {
+            const matchesShipmentId = shipment.id.toLowerCase().includes(normalizedSearch);
+            const matchesCargoSeq = cargo?.sequenceId ? String(cargo.sequenceId).toLowerCase().includes(normalizedSearch) : false;
+            if (!matchesShipmentId && !matchesCargoSeq) return false;
         }
 
-        let matchesMargin = true;
+        if (startDate && shipment.scheduledDate < startDate) return false;
+        if (endDate && shipment.scheduledDate > endDate) return false;
+
         if (marginOperator && marginValue !== '') {
             const margin = calculateMargin(shipment);
             const val = parseFloat(marginValue);
-            if (marginOperator === '>') matchesMargin = margin > val;
-            else if (marginOperator === '<') matchesMargin = margin < val;
+            if (marginOperator === '>' && !(margin > val)) return false;
+            if (marginOperator === '<' && !(margin < val)) return false;
         }
-        
-        return matchesStatus && matchesDate && matchesMargin;
+
+        if (filterPlate.length > 0 && !filterPlate.includes(shipment.horsePlate)) return false;
+        if (filterName.length > 0 && !filterName.includes(shipment.driverName)) return false;
+        if (filterOrigin.length > 0 && !filterOrigin.includes(cargo?.origin || '')) return false;
+        if (filterDest.length > 0 && !filterDest.includes(cargo?.destination || '')) return false;
+        if (filterClient.length > 0 && !filterClient.includes(clientMap.get(cargo?.clientId || '') || 'N/A')) return false;
+
+        return true;
     });
-  }, [shipments, activeStatus, startDate, endDate, marginOperator, marginValue, cargoMap]);
+  }, [shipments, activeStatus, idSearch, startDate, endDate, marginOperator, marginValue, filterPlate, filterName, filterOrigin, filterDest, filterClient, cargoMap, clientMap]);
+
+  const handleClearAllFilters = () => {
+    setIdSearch('');
+    setStartDate('');
+    setEndDate('');
+    setMarginOperator('');
+    setMarginValue('');
+    setFilterPlate([]);
+    setFilterName([]);
+    setFilterOrigin([]);
+    setFilterDest([]);
+    setFilterClient([]);
+    setSortKey('default');
+    setSortDir('desc');
+  };
 
   const cancellationReasonData = useMemo(() => {
     const cancelledShipments = shipments.filter(s => s.status === ShipmentStatus.Cancelado);
@@ -162,8 +194,12 @@ const ShipmentHistoryPage: React.FC<ShipmentHistoryPageProps> = ({ shipments, ca
       <ShipmentHistoryFilter 
         shipments={shipments} 
         cargos={cargos}
+        clients={clients}
+        filteredCount={filteredShipments.length}
         activeStatus={activeStatus} 
         onStatusChange={setActiveStatus}
+        idSearch={idSearch}
+        onIdSearchChange={setIdSearch}
         startDate={startDate}
         endDate={endDate}
         onStartDateChange={setStartDate}
@@ -172,6 +208,21 @@ const ShipmentHistoryPage: React.FC<ShipmentHistoryPageProps> = ({ shipments, ca
         onMarginOperatorChange={setMarginOperator}
         marginValue={marginValue}
         onMarginValueChange={setMarginValue}
+        filterPlate={filterPlate}
+        onFilterPlateChange={setFilterPlate}
+        filterName={filterName}
+        onFilterNameChange={setFilterName}
+        filterOrigin={filterOrigin}
+        onFilterOriginChange={setFilterOrigin}
+        filterDest={filterDest}
+        onFilterDestChange={setFilterDest}
+        filterClient={filterClient}
+        onFilterClientChange={setFilterClient}
+        sortKey={sortKey}
+        onSortKeyChange={setSortKey}
+        sortDir={sortDir}
+        onSortDirChange={setSortDir}
+        onClearAll={handleClearAllFilters}
         stays={stays}
         currentUser={currentUser}
       />
@@ -193,6 +244,9 @@ const ShipmentHistoryPage: React.FC<ShipmentHistoryPageProps> = ({ shipments, ca
         companyLogo={null} // History doesn't typically need PDF generation but the prop is required
         onDeleteAttachment={onDeleteAttachment}
         onUpdatePrice={onUpdatePrice}
+        hideFilters
+        externalSortKey={sortKey}
+        externalSortDir={sortDir}
       />
       {selectedShipment && (
         <HistoryModal

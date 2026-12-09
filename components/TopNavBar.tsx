@@ -82,6 +82,7 @@ const navItems: NavItem[] = [
     label: 'Ferramentas',
     icon: ToolIcon,
     children: [
+      { id: 'operational-intelligence', label: 'Inteligência Operacional', icon: ChartIcon },
       { id: 'layover-calculator', label: 'Cálculo de Estadias', icon: CalculatorIcon },
       { id: 'freight-quote', label: 'Cotação de Frete', icon: MapIcon },
       { id: 'tools-history', label: 'Histórico', icon: HistoryIcon },

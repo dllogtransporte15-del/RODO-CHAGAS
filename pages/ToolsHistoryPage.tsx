@@ -18,6 +18,8 @@ import {
 import { getShipmentAttachmentUrl } from '../lib/db';
 import type { User as AppUser, Shipment, Cargo, Client as AppClient } from '../types';
 import { UserProfile, ShipmentStatus } from '../types';
+import EntityAuditModal from '../components/EntityAuditModal';
+import { recordEntityAuditLog, describeObjectDiff } from '../utils/auditLog';
 
 interface ToolsHistoryPageProps {
   currentUser: AppUser | null;
@@ -32,6 +34,7 @@ export default function ToolsHistoryPage({ currentUser, shipments = [], cargos =
   const [quotes, setQuotes] = useState<QuoteRecord[]>([]);
   const [clients, setClients] = useState<ToolClient[]>([]);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [auditTarget, setAuditTarget] = useState<{ type: 'stay' | 'quote'; id: string; label: string } | null>(null);
 
   const [editValues, setEditValues] = useState<{
     id: string, 
@@ -243,7 +246,26 @@ export default function ToolsHistoryPage({ currentUser, shipments = [], cargos =
         ...(cteUrl && { cteUrl }),
         ...(paymentProofUrl && { paymentProofUrl })
       };
+      const prevStay = stays.find(s => s.id === editValues.id);
       await updateToolStay(editValues.id, updates);
+      const desc = describeObjectDiff(
+        prevStay as any,
+        { ...prevStay, ...updates } as any,
+        {
+          approvedValue: 'Valor Aprovado',
+          driverPaidValue: 'Valor Pago ao Motorista',
+          clientName: 'Cliente',
+          driver: 'Motorista',
+          plate: 'Placa',
+          weight: 'Peso',
+          origin: 'Origem',
+          destination: 'Destino',
+          shipmentId: 'Embarque Vinculado',
+          invoice: 'Nota Fiscal',
+        },
+        'Estadia atualizada.'
+      );
+      recordEntityAuditLog('stay', editValues.id, currentUser?.id || 'system', desc, currentUser?.name);
       await loadData();
       setExpandedId(null);
     } catch (err) {
@@ -417,9 +439,26 @@ export default function ToolsHistoryPage({ currentUser, shipments = [], cargos =
                        <div className={`text-xl font-black ${activeView === 'estadias' ? 'text-indigo-600' : 'text-emerald-600'}`}>
                           {formatCurrency(activeView === 'estadias' ? item.totalValue : item.companyTotalFreight)}
                        </div>
-                       <button onClick={(e) => { e.stopPropagation(); toggleExpand(item.id); }} className="p-2 hover:bg-slate-100 dark:hover:bg-gray-700 rounded-full transition-colors">
-                          {expandedId === item.id ? <ChevronUp className="w-5 h-5 text-slate-400" /> : <ChevronDown className="w-5 h-5 text-slate-400" />}
-                       </button>
+                       <div className="flex items-center gap-1.5">
+                         <button
+                           type="button"
+                           onClick={(e) => {
+                             e.stopPropagation();
+                             setAuditTarget({
+                               type: activeView === 'estadias' ? 'stay' : 'quote',
+                               id: item.id,
+                               label: activeView === 'estadias' ? `Estadia ${item.id}` : `Cotação ${item.id}`,
+                             });
+                           }}
+                           className="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-600 dark:text-amber-400 border border-amber-500/30 transition-all"
+                           title="Histórico de Ações"
+                         >
+                           <HistoryIcon className="w-3.5 h-3.5" />
+                         </button>
+                         <button onClick={(e) => { e.stopPropagation(); toggleExpand(item.id); }} className="p-2 hover:bg-slate-100 dark:hover:bg-gray-700 rounded-full transition-colors">
+                            {expandedId === item.id ? <ChevronUp className="w-5 h-5 text-slate-400" /> : <ChevronDown className="w-5 h-5 text-slate-400" />}
+                         </button>
+                       </div>
                     </div>
                   </div>
                 </div>
@@ -720,6 +759,14 @@ export default function ToolsHistoryPage({ currentUser, shipments = [], cargos =
           )}
         </div>
       </div>
+
+      <EntityAuditModal
+        isOpen={!!auditTarget}
+        onClose={() => setAuditTarget(null)}
+        entityType={auditTarget?.type || 'stay'}
+        entityId={auditTarget?.id || null}
+        title={`Histórico — ${auditTarget?.label || ''}`}
+      />
     </>
   );
 }

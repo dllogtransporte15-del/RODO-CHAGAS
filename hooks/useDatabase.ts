@@ -244,24 +244,43 @@ export function useDatabase(currentUser: User | null) {
     cargosRef.current = cargos;
   }, [cargos]);
 
-  // Sincronização automática em background ao retornar à aba ou reconectar à rede (Zero F5)
+  // Sincronização automática em background ao retornar à aba ou reconectar à rede (com cooldown para estabilidade no iOS/Android)
   useEffect(() => {
     if (!currentUser) return;
 
+    let lastBgSyncAt = Date.now();
+    const BG_SYNC_COOLDOWN_MS = 60 * 1000;
+
+    const triggerSafeBackgroundSync = (reason: string) => {
+      if (isAnyModalActiveRef.current) {
+        console.log(`[useDatabase] Modal ativo (${reason}). Sincronização em background suspensa.`);
+        return;
+      }
+
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') {
+        console.log(`[useDatabase] Campo de formulário em foco (${reason}). Sincronização adiada.`);
+        return;
+      }
+
+      const now = Date.now();
+      if (now - lastBgSyncAt < BG_SYNC_COOLDOWN_MS) {
+        return;
+      }
+
+      lastBgSyncAt = now;
+      console.log(`[useDatabase] ${reason}. Sincronizando dados em background...`);
+      loadAllData(true);
+    };
+
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        if (isAnyModalActiveRef.current) {
-          console.log('[useDatabase] Modal ativo detectado. Sincronização em background suspensa para evitar perda de dados.');
-          return;
-        }
-        console.log('[useDatabase] Aba visível novamente. Sincronizando dados em background...');
-        loadAllData(true);
+        triggerSafeBackgroundSync('Aba visível novamente');
       }
     };
 
     const handleOnline = () => {
-      console.log('[useDatabase] Conexão restabelecida. Sincronizando dados em background...');
-      loadAllData(true);
+      triggerSafeBackgroundSync('Conexão restabelecida');
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);

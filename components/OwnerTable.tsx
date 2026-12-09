@@ -1,6 +1,8 @@
 
-import React from 'react';
+import React, { useState } from 'react';
+import { History } from 'lucide-react';
 import type { Owner } from '../types';
+import EntityAuditModal from './EntityAuditModal';
 
 interface OwnerTableProps {
   owners: Owner[];
@@ -9,6 +11,7 @@ interface OwnerTableProps {
 }
 
 const OwnerTable: React.FC<OwnerTableProps> = ({ owners, onEdit, onDelete }) => {
+  const [auditOwner, setAuditOwner] = useState<Owner | null>(null);
   return (
     <div className="bg-white dark:bg-gray-800 shadow-md rounded-lg overflow-hidden">
       <div className="overflow-x-auto">
@@ -57,6 +60,14 @@ const OwnerTable: React.FC<OwnerTableProps> = ({ owners, onEdit, onDelete }) => 
                 </td>
                 {(onEdit || onDelete) && (
                   <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                    <button
+                      type="button"
+                      onClick={() => setAuditOwner(owner)}
+                      className="inline-flex items-center p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-600 dark:text-amber-400 border border-amber-500/30 transition-all mr-3 align-middle"
+                      title="Histórico de Edições"
+                    >
+                      <History className="w-3.5 h-3.5" />
+                    </button>
                     {onEdit && (
                       <button onClick={() => onEdit(owner)} className="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300">
                         Editar
@@ -74,6 +85,14 @@ const OwnerTable: React.FC<OwnerTableProps> = ({ owners, onEdit, onDelete }) => 
           </tbody>
         </table>
       </div>
+
+      <EntityAuditModal
+        isOpen={!!auditOwner}
+        onClose={() => setAuditOwner(null)}
+        entityType="owner"
+        entityId={auditOwner?.id || null}
+        title={`Histórico — ${auditOwner?.name || ''}`}
+      />
     </div>
   );
 };

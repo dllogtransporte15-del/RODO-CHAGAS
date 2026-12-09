@@ -1,6 +1,8 @@
 
 import React, { useState } from 'react';
+import { History } from 'lucide-react';
 import Header from '../components/Header';
+import EntityAuditModal from '../components/EntityAuditModal';
 import type { Product, User, ProfilePermissions } from '../types';
 import { ProductUnit } from '../types';
 import { can } from '../auth';
@@ -125,6 +127,7 @@ const ProductsPage: React.FC<ProductsPageProps> = ({
 }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [productToEdit, setProductToEdit] = useState<Product | null>(null);
+  const [auditProduct, setAuditProduct] = useState<Product | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
 
   const canCreate = can('create', currentUser, 'products', profilePermissions);
@@ -215,6 +218,14 @@ const ProductsPage: React.FC<ProductsPageProps> = ({
                   </td>
                   <td className="px-6 py-4 text-right">
                     <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setAuditProduct(product)}
+                        className="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-600 dark:text-amber-400 border border-amber-500/30 transition-all"
+                        title="Histórico de Edições"
+                      >
+                        <History className="w-3.5 h-3.5" />
+                      </button>
                       {canUpdate && (
                         <button
                           onClick={() => handleEdit(product)}
@@ -249,6 +260,14 @@ const ProductsPage: React.FC<ProductsPageProps> = ({
         onClose={() => setIsModalOpen(false)}
         onSave={onSaveProduct}
         productToEdit={productToEdit}
+      />
+
+      <EntityAuditModal
+        isOpen={!!auditProduct}
+        onClose={() => setAuditProduct(null)}
+        entityType="product"
+        entityId={auditProduct?.id || null}
+        title={`Histórico — ${auditProduct?.name || ''}`}
       />
     </>
   );

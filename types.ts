@@ -1,6 +1,6 @@
 // FIX: Moved Page type definition from App.tsx to here so it can be shared across modules.
 // FIX: Added 'embarcadores' and 'operational-map' to the page list to resolve type errors.
-export type Page = 'dashboard' | 'clients' | 'owners' | 'embarcadores' | 'drivers' | 'vehicles' | 'loads' | 'products' | 'shippers-receivers' | 'shipments' | 'financial' | 'reports' | 'operational-loads' | 'operational-map' | 'users-register' | 'commissions' | 'appearance' | 'shipment-history' | 'load-history' | 'layover-calculator' | 'freight-quote' | 'ai-assistant' | 'tools-history' | 'branches' | 'system-monitor' | 'freight-offers-history';
+export type Page = 'dashboard' | 'clients' | 'owners' | 'embarcadores' | 'drivers' | 'vehicles' | 'loads' | 'products' | 'shippers-receivers' | 'shipments' | 'financial' | 'reports' | 'operational-loads' | 'operational-map' | 'users-register' | 'commissions' | 'appearance' | 'shipment-history' | 'load-history' | 'layover-calculator' | 'freight-quote' | 'ai-assistant' | 'tools-history' | 'branches' | 'system-monitor' | 'freight-offers-history' | 'operational-intelligence';
 
 export enum UserProfile {
   Embarcador = "Embarcador",
@@ -25,6 +25,11 @@ export interface Branch {
   createdAt: string;
 }
 
+export interface UserAccessLog {
+  id: string;
+  timestamp: string;
+}
+
 export interface User {
   id: string;
   name: string;
@@ -42,6 +47,14 @@ export interface User {
   branchId?: string;
   leaderProfitCommissionRate?: number; // Percentual sobre Lucro Líquido (Equipe/Próprio) - padrão 25%
   leaderRevenueCommissionRate?: number; // Percentual sobre Lucro Líquido (Cargas de Terceiros) - padrão 1.5%
+  shipperCommissionType?: 'per_ton' | 'net_profit_pct'; // Modelo de comissionamento do embarcador (padrão: 'per_ton')
+  shipperCommissionPerTon?: number; // Valor por tonelada: R$ 1, R$ 2 (padrão) ou R$ 3
+  shipperCommissionPercentage?: number; // Percentual sobre lucro líquido (ou sobre comissão do gestor da filial)
+  shipperCommissionScope?: 'matriz' | 'branch'; // Vinculado à Matriz ou a uma Filial
+  shipperCommissionBranchId?: string; // ID da filial vinculada (ex: Goiás)
+  history?: HistoryLog[]; // Histórico de edições do usuário
+  accessLogs?: UserAccessLog[]; // Histórico de acessos (data/hora de entrada)
+  lastSeenAt?: string; // Último heartbeat / acesso registrado
   customPermissions?: { [key in Page]?: CrudPermissions };
 }
 

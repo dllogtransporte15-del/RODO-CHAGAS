@@ -608,6 +608,18 @@ export const toUser = (row: any): User => {
     ? Number(row.leader_revenue_commission_rate)
     : (commSettings.leaderRevenueCommissionRate !== undefined ? Number(commSettings.leaderRevenueCommissionRate) : (profile === UserProfile.AgenciadorLider ? 1.5 : undefined));
 
+  const isShipperProfile = profile === UserProfile.Embarcador || profile === UserProfile.AgenciadorEmbarque;
+  const shipperCommissionType: 'per_ton' | 'net_profit_pct' =
+    commSettings.shipperCommissionType === 'net_profit_pct' ? 'net_profit_pct' : 'per_ton';
+  const shipperCommissionPerTon = commSettings.shipperCommissionPerTon !== undefined
+    ? Number(commSettings.shipperCommissionPerTon)
+    : (isShipperProfile ? 2 : undefined);
+  const shipperCommissionPercentage = commSettings.shipperCommissionPercentage !== undefined
+    ? Number(commSettings.shipperCommissionPercentage)
+    : undefined;
+  const shipperCommissionScope: 'matriz' | 'branch' | undefined = commSettings.shipperCommissionScope || undefined;
+  const shipperCommissionBranchId: string | undefined = commSettings.shipperCommissionBranchId || undefined;
+
   return {
     id: row.id,
     name: row.name || '',
@@ -620,6 +632,14 @@ export const toUser = (row: any): User => {
     leaderId: row.leader_id || undefined,
     leaderProfitCommissionRate: profitRate,
     leaderRevenueCommissionRate: revenueRate,
+    shipperCommissionType: isShipperProfile || commSettings.shipperCommissionType ? shipperCommissionType : undefined,
+    shipperCommissionPerTon,
+    shipperCommissionPercentage,
+    shipperCommissionScope,
+    shipperCommissionBranchId,
+    history: Array.isArray(permissionsObj.__editHistory) ? permissionsObj.__editHistory : [],
+    accessLogs: Array.isArray(permissionsObj.__accessLogs) ? permissionsObj.__accessLogs : [],
+    lastSeenAt: permissionsObj.__lastSeenAt || undefined,
     requirePasswordChange: row.require_password_change ?? false,
     authId: row.auth_id || undefined,
     passwordUpdatedAt: row.password_updated_at || undefined,
@@ -630,11 +650,43 @@ export const toUser = (row: any): User => {
 
 export const fromUser = (u: User | Omit<User, 'id'>) => {
   const customPermissions = (u as any).customPermissions ? { ...(u as any).customPermissions } : {};
-  if (u.profile === UserProfile.AgenciadorLider || (u as User).leaderProfitCommissionRate !== undefined) {
+  const existingComm = customPermissions.__commissionSettings || {};
+  const isShipperProfile = u.profile === UserProfile.Embarcador || u.profile === UserProfile.AgenciadorEmbarque;
+
+  if (
+    u.profile === UserProfile.AgenciadorLider ||
+    (u as User).leaderProfitCommissionRate !== undefined ||
+    isShipperProfile ||
+    (u as User).shipperCommissionType !== undefined
+  ) {
     customPermissions.__commissionSettings = {
-      leaderProfitCommissionRate: (u as User).leaderProfitCommissionRate !== undefined ? Number((u as User).leaderProfitCommissionRate) : 25,
-      leaderRevenueCommissionRate: (u as User).leaderRevenueCommissionRate !== undefined ? Number((u as User).leaderRevenueCommissionRate) : 1.5,
+      ...existingComm,
+      ...(u.profile === UserProfile.AgenciadorLider || (u as User).leaderProfitCommissionRate !== undefined
+        ? {
+            leaderProfitCommissionRate: (u as User).leaderProfitCommissionRate !== undefined ? Number((u as User).leaderProfitCommissionRate) : 25,
+            leaderRevenueCommissionRate: (u as User).leaderRevenueCommissionRate !== undefined ? Number((u as User).leaderRevenueCommissionRate) : 1.5,
+          }
+        : {}),
+      ...(isShipperProfile || (u as User).shipperCommissionType !== undefined
+        ? {
+            shipperCommissionType: (u as User).shipperCommissionType || 'per_ton',
+            shipperCommissionPerTon: (u as User).shipperCommissionPerTon !== undefined ? Number((u as User).shipperCommissionPerTon) : 2,
+            shipperCommissionPercentage: (u as User).shipperCommissionPercentage !== undefined ? Number((u as User).shipperCommissionPercentage) : undefined,
+            shipperCommissionScope: (u as User).shipperCommissionScope || undefined,
+            shipperCommissionBranchId: (u as User).shipperCommissionBranchId || undefined,
+          }
+        : {}),
     };
+  }
+
+  if (Array.isArray((u as User).history)) {
+    customPermissions.__editHistory = (u as User).history;
+  }
+  if (Array.isArray((u as User).accessLogs)) {
+    customPermissions.__accessLogs = (u as User).accessLogs;
+  }
+  if ((u as User).lastSeenAt) {
+    customPermissions.__lastSeenAt = (u as User).lastSeenAt;
   }
 
   const payload: any = {
@@ -1070,6 +1122,37 @@ export async function upsertUser(user: User): Promise<User> {
     throw error;
   }
   return data && data[0] ? toUser(data[0]) : user;
+}
+
+export async function recordUserAccess(userId: string, isLogin = false): Promise<void> {
+  if (!userId) return;
+  try {
+    const { data, error } = await supabase
+      .from('app_users')
+      .select('permissions')
+      .eq('id', userId)
+      .maybeSingle();
+    if (error || !data) return;
+
+    const permissionsObj = typeof data.permissions === 'object' && data.permissions ? { ...data.permissions } : {};
+    const now = new Date().toISOString();
+    permissionsObj.__lastSeenAt = now;
+
+    if (isLogin) {
+      const existingLogs = Array.isArray(permissionsObj.__accessLogs) ? permissionsObj.__accessLogs : [];
+      permissionsObj.__accessLogs = [
+        { id: `acc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, timestamp: now },
+        ...existingLogs,
+      ].slice(0, 50);
+    }
+
+    await supabase
+      .from('app_users')
+      .update({ permissions: permissionsObj })
+      .eq('id', userId);
+  } catch (err) {
+    console.warn('[recordUserAccess] Falha ao registrar acesso:', err);
+  }
 }
 
 export async function upsertBranch(branch: Branch): Promise<void> {

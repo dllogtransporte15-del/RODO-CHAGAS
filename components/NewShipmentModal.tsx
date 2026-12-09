@@ -5,6 +5,7 @@ import { UserProfile, DailyScheduleType, VehicleSetType, VehicleBodyType, Freigh
 import { supabase } from '../supabase';
 import { useToast } from '../hooks/useToast';
 import { isValidCPF, isValidPlate, formatCPF } from '../utils/formatters';
+import TonnageInput from './TonnageInput';
 
 
 interface NewShipmentModalProps {
@@ -853,19 +854,16 @@ const NewShipmentModal: React.FC<NewShipmentModalProps> = ({ isOpen, onClose, on
                       </button>
                     )}
                   </div>
-                  <input 
-                    type="number" 
-                    value={shipmentTonnage || ''} 
-                    onChange={(e) => setShipmentTonnage(parseFloat(e.target.value) || 0)} 
-                    placeholder={`Máx: ${availableBalance.toLocaleString('pt-BR')} ton`} 
+                  <TonnageInput
+                    value={shipmentTonnage || ''}
+                    onChange={(val) => setShipmentTonnage(val === '' ? 0 : val)}
+                    placeholder={`Ex: 50,00 (Máx: ${availableBalance.toLocaleString('pt-BR')} ton)`}
                     className={`mt-1 p-2 w-full border rounded dark:bg-gray-700 transition-colors ${
-                      isTonnageExceeded 
-                        ? 'border-red-500 bg-red-50 dark:bg-red-900/20 text-red-900 dark:text-red-200 focus:ring-red-500' 
+                      isTonnageExceeded
+                        ? 'border-red-500 bg-red-50 dark:bg-red-900/20 text-red-900 dark:text-red-200 focus:ring-red-500'
                         : 'border-gray-300 dark:border-gray-600'
-                    }`} 
-                    step="0.01" 
-                    max={availableBalance}
-                    required 
+                    }`}
+                    required
                   />
                   {isTonnageExceeded && (
                     <p className="text-xs text-red-600 dark:text-red-400 mt-1 font-semibold">

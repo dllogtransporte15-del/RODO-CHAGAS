@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Plus, Edit2, Trash2, Building2, MapPin } from 'lucide-react';
+import { Plus, Edit2, Trash2, Building2, MapPin, History } from 'lucide-react';
 import type { Branch, User, ProfilePermissions } from '../types';
 import { UserProfile } from '../types';
 import BranchFormModal from '../components/BranchFormModal';
+import EntityAuditModal from '../components/EntityAuditModal';
 
 interface BranchesPageProps {
   branches: Branch[];
@@ -21,6 +22,7 @@ const BranchesPage: React.FC<BranchesPageProps> = ({
 }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [branchToEdit, setBranchToEdit] = useState<Branch | null>(null);
+  const [auditBranch, setAuditBranch] = useState<Branch | null>(null);
 
   const canManage = currentUser?.profile === UserProfile.Admin;
 
@@ -81,6 +83,14 @@ const BranchesPage: React.FC<BranchesPageProps> = ({
                 {canManage && (
                   <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                     <button
+                      type="button"
+                      onClick={() => setAuditBranch(branch)}
+                      className="p-2 text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20 rounded-lg transition-colors"
+                      title="Histórico de Edições"
+                    >
+                      <History className="w-4 h-4" />
+                    </button>
+                    <button
                       onClick={() => handleEdit(branch)}
                       className="p-2 text-gray-400 hover:text-primary dark:hover:text-primary-light transition-colors hover:bg-primary/5 rounded-lg"
                       title="Editar"
@@ -121,6 +131,14 @@ const BranchesPage: React.FC<BranchesPageProps> = ({
         onClose={() => setIsModalOpen(false)}
         onSave={onSaveBranch}
         branchToEdit={branchToEdit}
+      />
+
+      <EntityAuditModal
+        isOpen={!!auditBranch}
+        onClose={() => setAuditBranch(null)}
+        entityType="branch"
+        entityId={auditBranch?.id || null}
+        title={`Histórico — ${auditBranch?.name || ''}`}
       />
     </div>
   );

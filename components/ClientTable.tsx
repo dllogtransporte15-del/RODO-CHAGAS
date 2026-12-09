@@ -1,7 +1,8 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { ChevronLeft, ChevronRight, ArrowUpDown } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ArrowUpDown, History } from 'lucide-react';
 import type { Client } from '../types';
+import EntityAuditModal from './EntityAuditModal';
 
 interface ClientTableProps {
   clients: Client[];
@@ -11,6 +12,7 @@ interface ClientTableProps {
 
 const ClientTable: React.FC<ClientTableProps> = ({ clients, onEdit, onDelete }) => {
   const [currentPage, setCurrentPage] = useState(1);
+  const [auditClient, setAuditClient] = useState<Client | null>(null);
   const itemsPerPage = 50;
 
   const [sortKey, setSortKey] = useState<string>('name');
@@ -105,6 +107,14 @@ const ClientTable: React.FC<ClientTableProps> = ({ clients, onEdit, onDelete }) 
                 </td>
                 {(onEdit || onDelete) && (
                   <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                    <button
+                      type="button"
+                      onClick={() => setAuditClient(client)}
+                      className="inline-flex items-center p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-600 dark:text-amber-400 border border-amber-500/30 transition-all mr-3 align-middle"
+                      title="Histórico de Edições"
+                    >
+                      <History className="w-3.5 h-3.5" />
+                    </button>
                     {onEdit && (
                       <button onClick={() => onEdit(client)} className="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300">
                         Editar
@@ -149,6 +159,14 @@ const ClientTable: React.FC<ClientTableProps> = ({ clients, onEdit, onDelete }) 
           </div>
         </div>
       )}
+
+      <EntityAuditModal
+        isOpen={!!auditClient}
+        onClose={() => setAuditClient(null)}
+        entityType="client"
+        entityId={auditClient?.id || null}
+        title={`Histórico — ${auditClient?.nomeFantasia || auditClient?.razaoSocial || ''}`}
+      />
     </div>
   );
 };

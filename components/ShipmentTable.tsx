@@ -57,9 +57,12 @@ interface ShipmentTableProps {
   onSwapCargo?: (shipment: Shipment) => void;
   onApproveShipment?: (shipmentId: string) => void;
   tickets?: Ticket[];
+  hideFilters?: boolean;
+  externalSortKey?: string;
+  externalSortDir?: 'asc' | 'desc';
 }
 
-const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, allShipments, drivers, cargos, users, vehicles, onAttach, onEditPrice, onCancel, onTransfer, onShowHistory, onShowCargoDetails, canUserAdvanceStatus, onMarkArrival, onDelete, onRevertStatus, onOpenCadastroAntt, onUpdatePrice, onUpdateShipmentData, onAddAttachments, onOpenEditScheduledDateTime, currentUser, activeStatus, clients, products, stays = [], companyLogo, onDeleteAttachment, onSwapCargo, onApproveShipment, tickets = [] }) => {
+const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, allShipments, drivers, cargos, users, vehicles, onAttach, onEditPrice, onCancel, onTransfer, onShowHistory, onShowCargoDetails, canUserAdvanceStatus, onMarkArrival, onDelete, onRevertStatus, onOpenCadastroAntt, onUpdatePrice, onUpdateShipmentData, onAddAttachments, onOpenEditScheduledDateTime, currentUser, activeStatus, clients, products, stays = [], companyLogo, onDeleteAttachment, onSwapCargo, onApproveShipment, tickets = [], hideFilters = false, externalSortKey, externalSortDir }) => {
   const allShipmentsList = allShipments || shipments;
 
 
@@ -82,6 +85,7 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, allShipments, 
   }, [realDriverLocations]);
 
   const [showFilters, setShowFilters] = useState(false);
+  const [filterIdSearch, setFilterIdSearch] = useState('');
   const [filterPlate, setFilterPlate] = useState<string[]>([]);
   const [filterName, setFilterName] = useState<string[]>([]);
   const [filterOrigin, setFilterOrigin] = useState<string[]>([]);
@@ -154,8 +158,14 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, allShipments, 
   const clientOptions = useMemo(() => Array.from(new Set(shipments.map(s => getClientName(getCargoInfo(s.cargoId)?.clientId || '')))).filter(Boolean).sort(), [shipments, cargos, clients]);
 
   const filteredShipments = useMemo(() => {
+    const normalizedId = filterIdSearch.trim().toLowerCase().replace(/^#/, '');
     return shipments.filter(shipment => {
         const cargo = getCargoInfo(shipment.cargoId);
+        if (normalizedId) {
+          const matchShipmentId = shipment.id.toLowerCase().includes(normalizedId);
+          const matchCargoSeq = cargo?.sequenceId ? String(cargo.sequenceId).toLowerCase().includes(normalizedId) : false;
+          if (!matchShipmentId && !matchCargoSeq) return false;
+        }
         if (filterPlate.length > 0 && !filterPlate.includes(shipment.horsePlate)) return false;
         if (filterName.length > 0 && !filterName.includes(shipment.driverName)) return false;
         if (filterOrigin.length > 0 && !filterOrigin.includes(cargo?.origin || '')) return false;
@@ -163,9 +173,9 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, allShipments, 
         if (filterClient.length > 0 && !filterClient.includes(getClientName(cargo?.clientId || ''))) return false;
         return true;
     });
-  }, [shipments, filterPlate, filterName, filterOrigin, filterDest, filterClient, cargos, clients]);
+  }, [shipments, filterIdSearch, filterPlate, filterName, filterOrigin, filterDest, filterClient, cargos, clients]);
 
-  const activeFiltersCount = (filterPlate.length > 0 ? 1 : 0) + (filterName.length > 0 ? 1 : 0) + (filterOrigin.length > 0 ? 1 : 0) + (filterDest.length > 0 ? 1 : 0) + (filterClient.length > 0 ? 1 : 0);
+  const activeFiltersCount = (filterIdSearch.trim() ? 1 : 0) + (filterPlate.length > 0 ? 1 : 0) + (filterName.length > 0 ? 1 : 0) + (filterOrigin.length > 0 ? 1 : 0) + (filterDest.length > 0 ? 1 : 0) + (filterClient.length > 0 ? 1 : 0);
 
   const [sortKey, setSortKey] = useState<string>('default');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
@@ -180,28 +190,32 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, allShipments, 
   const totalPages = Math.ceil(filteredShipments.length / itemsPerPage) || 1;
   const safeCurrentPage = Math.min(currentPage, totalPages);
 
+  const effectiveSortKey = externalSortKey !== undefined ? externalSortKey : sortKey;
+  const effectiveSortDir = externalSortDir !== undefined ? externalSortDir : sortDir;
+
   const sortedShipments = useMemo(() => {
-    if (sortKey === 'default') return filteredShipments;
+    if (effectiveSortKey === 'default') return filteredShipments;
     return [...filteredShipments].sort((a, b) => {
       let valA = '';
       let valB = '';
       const cargoA = getCargoInfo(a.cargoId);
       const cargoB = getCargoInfo(b.cargoId);
-      if (sortKey === 'driver') { valA = a.driverName || ''; valB = b.driverName || ''; }
-      else if (sortKey === 'plate') { valA = a.horsePlate || ''; valB = b.horsePlate || ''; }
-      else if (sortKey === 'origin') { valA = cargoA?.origin || ''; valB = cargoB?.origin || ''; }
-      else if (sortKey === 'destination') { valA = cargoA?.destination || ''; valB = cargoB?.destination || ''; }
-      else if (sortKey === 'client') { valA = getClientName(cargoA?.clientId || ''); valB = getClientName(cargoB?.clientId || ''); }
-      else if (sortKey === 'scheduledDate') { valA = a.scheduledDate || ''; valB = b.scheduledDate || ''; }
-      else if (sortKey === 'status') { valA = a.status || ''; valB = b.status || ''; }
+      if (effectiveSortKey === 'driver') { valA = a.driverName || ''; valB = b.driverName || ''; }
+      else if (effectiveSortKey === 'plate') { valA = a.horsePlate || ''; valB = b.horsePlate || ''; }
+      else if (effectiveSortKey === 'origin') { valA = cargoA?.origin || ''; valB = cargoB?.origin || ''; }
+      else if (effectiveSortKey === 'destination') { valA = cargoA?.destination || ''; valB = cargoB?.destination || ''; }
+      else if (effectiveSortKey === 'client') { valA = getClientName(cargoA?.clientId || ''); valB = getClientName(cargoB?.clientId || ''); }
+      else if (effectiveSortKey === 'scheduledDate') { valA = a.scheduledDate || ''; valB = b.scheduledDate || ''; }
+      else if (effectiveSortKey === 'status') { valA = a.status || ''; valB = b.status || ''; }
       const cmp = valA.localeCompare(valB, 'pt-BR', { numeric: true });
-      return sortDir === 'asc' ? cmp : -cmp;
+      return effectiveSortDir === 'asc' ? cmp : -cmp;
     });
-  }, [filteredShipments, sortKey, sortDir]);
+  }, [filteredShipments, effectiveSortKey, effectiveSortDir]);
 
   const paginatedShipments = sortedShipments.slice((safeCurrentPage - 1) * itemsPerPage, safeCurrentPage * itemsPerPage);
 
   const clearFilters = () => {
+    setFilterIdSearch('');
     setFilterPlate([]);
     setFilterName([]);
     setFilterOrigin([]);
@@ -292,69 +306,102 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, allShipments, 
 
   return (
     <div className="space-y-4">
-      {currentUser.profile !== UserProfile.Motorista && (
-      <div className="relative z-30 flex flex-col bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-100 dark:border-gray-700">
-        <div className="flex flex-col md:flex-row items-center justify-between p-4 gap-4">
-          <div className="w-full md:w-auto">
+      {!hideFilters && currentUser.profile !== UserProfile.Motorista && (
+      <div className="relative z-30 flex flex-col bg-white/95 dark:bg-slate-800/85 backdrop-blur-sm rounded-xl shadow-xs border border-slate-200/80 dark:border-slate-700/60">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+          <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+            {/* Search by ID */}
+            <div className="relative w-full sm:w-52">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={filterIdSearch}
+                onChange={(e) => setFilterIdSearch(e.target.value)}
+                placeholder="Buscar por ID ou #carga..."
+                className="w-full pl-8 pr-7 py-1.5 text-xs rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition-all"
+              />
+              {filterIdSearch && (
+                <button
+                  type="button"
+                  onClick={() => setFilterIdSearch('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  title="Limpar ID"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Compact Sort inline */}
+            <div className="flex items-center gap-1.5">
+              <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 hidden sm:block" />
+              <select
+                value={sortKey}
+                onChange={e => setSortKey(e.target.value)}
+                className="px-2.5 py-1.5 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900/70 text-slate-700 dark:text-slate-200 focus:ring-2 focus:ring-blue-500/20 outline-none"
+                title="Ordenar por"
+              >
+                <option value="default">Ordenar: Padrão</option>
+                <option value="driver">Motorista</option>
+                <option value="plate">Placa</option>
+                <option value="origin">Cidade de Origem</option>
+                <option value="destination">Cidade de Destino</option>
+                <option value="client">Cliente</option>
+                <option value="scheduledDate">Data Agendada</option>
+                <option value="status">Status</option>
+              </select>
+              {sortKey !== 'default' && (
+                <select
+                  value={sortDir}
+                  onChange={e => setSortDir(e.target.value as 'asc' | 'desc')}
+                  className="px-2 py-1.5 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900/70 text-slate-700 dark:text-slate-200 focus:ring-2 focus:ring-blue-500/20 outline-none"
+                >
+                  <option value="asc">A → Z</option>
+                  <option value="desc">Z → A</option>
+                </select>
+              )}
+            </div>
+
+            {/* Advanced Filters Toggle */}
             <button 
-                onClick={() => setShowFilters(!showFilters)}
-                className={`flex items-center gap-2 px-4 py-2 rounded-md transition-colors ${showFilters || activeFiltersCount > 0 ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400 border border-blue-200 dark:border-blue-800' : 'bg-gray-50 text-gray-700 dark:bg-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-600'}`}
+              type="button"
+              onClick={() => setShowFilters(!showFilters)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                showFilters || (activeFiltersCount - (filterIdSearch.trim() ? 1 : 0)) > 0
+                  ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/40'
+                  : 'bg-slate-50 text-slate-600 dark:bg-slate-900/70 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700/60'
+              }`}
             >
-                <Filter className="w-4 h-4" />
-                <span className="text-sm font-medium">Filtros Avançados {activeFiltersCount > 0 && `(${activeFiltersCount})`}</span>
+              <Filter className="w-3.5 h-3.5" />
+              <span>Filtros Avançados {(activeFiltersCount - (filterIdSearch.trim() ? 1 : 0)) > 0 && `(${activeFiltersCount - (filterIdSearch.trim() ? 1 : 0)})`}</span>
             </button>
+
+            {(activeFiltersCount > 0 || sortKey !== 'default') && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-semibold text-rose-500 hover:text-rose-600 dark:text-rose-400 dark:hover:text-rose-300 transition-colors"
+                title="Limpar todos os filtros"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Limpar</span>
+              </button>
+            )}
           </div>
-          <div className="text-xs text-gray-500 dark:text-gray-400 font-medium whitespace-nowrap">
-            {filteredShipments.length !== shipments.length ? `${filteredShipments.length} de ` : ''}{shipments.length} embarques listados
+
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold whitespace-nowrap px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-700/60">
+            {filteredShipments.length !== shipments.length ? `${filteredShipments.length} de ` : ''}{shipments.length} embarques
           </div>
         </div>
 
         {showFilters && (
-            <div className="p-4 border-t border-gray-100 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/50">
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+            <div className="p-3 border-t border-slate-100 dark:border-slate-700/70 bg-slate-50/50 dark:bg-slate-900/30">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                     <MultiSelectDropdown label="Placa" options={plateOptions} selectedValues={filterPlate} onChange={setFilterPlate} placeholder="Todas as Placas..." />
                     <MultiSelectDropdown label="Motorista" options={nameOptions} selectedValues={filterName} onChange={setFilterName} placeholder="Todos os Motoristas..." />
                     <MultiSelectDropdown label="Cidade de Origem" options={originOptions} selectedValues={filterOrigin} onChange={setFilterOrigin} placeholder="Todas as Origens..." />
                     <MultiSelectDropdown label="Cidade de Destino" options={destOptions} selectedValues={filterDest} onChange={setFilterDest} placeholder="Todos os Destinos..." />
                     <MultiSelectDropdown label="Cliente" options={clientOptions} selectedValues={filterClient} onChange={setFilterClient} placeholder="Todos os Clientes..." />
-                </div>
-                {/* Ordenação */}
-                <div className="mt-4 pt-4 border-t border-gray-200 dark:border-gray-600 flex flex-wrap items-end gap-4">
-                    <div className="flex items-center gap-2">
-                        <ArrowUpDown className="w-4 h-4 text-gray-500" />
-                        <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Ordenar por:</span>
-                    </div>
-                    <div className="flex flex-wrap gap-3">
-                        <select
-                            value={sortKey}
-                            onChange={e => setSortKey(e.target.value)}
-                            className="px-3 py-1.5 text-sm border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 focus:ring-2 focus:ring-primary outline-none"
-                        >
-                            <option value="default">Padrão (sem ordenação)</option>
-                            <option value="driver">Motorista</option>
-                            <option value="plate">Placa</option>
-                            <option value="origin">Cidade de Origem</option>
-                            <option value="destination">Cidade de Destino</option>
-                            <option value="client">Cliente</option>
-                            <option value="scheduledDate">Data Agendada</option>
-                            <option value="status">Status</option>
-                        </select>
-                        {sortKey !== 'default' && (
-                            <select
-                                value={sortDir}
-                                onChange={e => setSortDir(e.target.value as 'asc' | 'desc')}
-                                className="px-3 py-1.5 text-sm border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 focus:ring-2 focus:ring-primary outline-none"
-                            >
-                                <option value="asc">Crescente (A → Z)</option>
-                                <option value="desc">Decrescente (Z → A)</option>
-                            </select>
-                        )}
-                    </div>
-                    {(activeFiltersCount > 0 || sortKey !== 'default') && (
-                        <button onClick={clearFilters} className="ml-auto text-sm flex items-center gap-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300">
-                            <X className="w-4 h-4" /> Limpar Tudo
-                        </button>
-                    )}
                 </div>
             </div>
         )}

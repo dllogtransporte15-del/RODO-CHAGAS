@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import Header from '../components/Header';
 import { 
   Building2, Plus, Search, Edit2, Trash2, MapPin, Phone, 
-  MessageCircle, ExternalLink, FileText, CheckCircle2, Navigation
+  MessageCircle, ExternalLink, FileText, CheckCircle2, Navigation, History
 } from 'lucide-react';
 import type { ShipperReceiver, User, ProfilePermissions } from '../types';
 import { can } from '../auth';
@@ -10,6 +10,8 @@ import {
   fetchShipperReceivers, saveShipperReceiver, deleteShipperReceiver 
 } from '../utils/shipperReceiverStorage';
 import ShipperReceiverFormModal from '../components/ShipperReceiverFormModal';
+import EntityAuditModal from '../components/EntityAuditModal';
+import { recordEntityAuditLog, describeObjectDiff } from '../utils/auditLog';
 import { useToast } from '../hooks/useToast';
 
 interface ShippersReceiversPageProps {
@@ -26,6 +28,7 @@ const ShippersReceiversPage: React.FC<ShippersReceiversPageProps> = ({
   const [filterType, setFilterType] = useState<string>('all');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [itemToEdit, setItemToEdit] = useState<ShipperReceiver | null>(null);
+  const [auditItem, setAuditItem] = useState<ShipperReceiver | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const { showToast } = useToast();
 
@@ -73,7 +76,15 @@ const ShippersReceiversPage: React.FC<ShippersReceiversPageProps> = ({
 
   const handleSave = async (data: Omit<ShipperReceiver, 'id' | 'createdAt'> & { id?: string }) => {
     try {
+      const prevItem = data.id ? items.find(i => i.id === data.id) : undefined;
       const saved = await saveShipperReceiver(data);
+      const desc = describeObjectDiff(
+        prevItem as any,
+        saved as any,
+        { name: 'Nome', type: 'Tipo', documentNumber: 'Documento', phone: 'Telefone', city: 'Cidade' },
+        `Local "${saved.name}" cadastrado.`
+      );
+      recordEntityAuditLog('shipperReceiver', saved.id, currentUser?.id || 'system', desc, currentUser?.name);
       setItems(prev => {
         const filtered = prev.filter(i => i.id !== saved.id);
         return [saved, ...filtered];
@@ -303,6 +314,14 @@ const ShippersReceiversPage: React.FC<ShippersReceiversPageProps> = ({
 
                     <td className="py-4 px-6 text-right">
                       <div className="flex items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setAuditItem(item)}
+                          title="Histórico de Edições"
+                          className="p-1.5 text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20 rounded-lg transition"
+                        >
+                          <History className="w-4 h-4" />
+                        </button>
                         {canUpdate && (
                           <button
                             onClick={() => handleEdit(item)}
@@ -337,6 +356,14 @@ const ShippersReceiversPage: React.FC<ShippersReceiversPageProps> = ({
         onClose={() => setIsModalOpen(false)}
         onSave={handleSave}
         itemToEdit={itemToEdit}
+      />
+
+      <EntityAuditModal
+        isOpen={!!auditItem}
+        onClose={() => setAuditItem(null)}
+        entityType="shipperReceiver"
+        entityId={auditItem?.id || null}
+        title={`Histórico — ${auditItem?.name || ''}`}
       />
     </div>
   );
