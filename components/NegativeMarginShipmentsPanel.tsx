@@ -168,8 +168,10 @@ const NegativeMarginShipmentsPanel: React.FC<NegativeMarginShipmentsPanelProps> 
 
       const tonnage = Number(s.shipmentTonnage) || 0;
       const isFixed = isShipmentFixedFreight(s, cargo);
-      const companyRate = Number(s.companyFreightRateSnapshot ?? cargo?.companyFreightValuePerTon ?? 0);
-      const driverRate = Number(s.driverFreightRateSnapshot ?? cargo?.driverFreightValuePerTon ?? 0);
+      const snapCompanyRate = Number(s.companyFreightRateSnapshot) || 0;
+      const companyRate = snapCompanyRate > 0 ? snapCompanyRate : Number(cargo?.companyFreightValuePerTon ?? 0);
+      const snapDriverRate = Number(s.driverFreightRateSnapshot) || 0;
+      const driverRate = snapDriverRate > 0 ? snapDriverRate : Number(cargo?.driverFreightValuePerTon ?? 0);
       const marginPct = companyTotal > 0 ? (margin / companyTotal) * 100 : -100;
 
       const client = cargo ? clientMap.get(cargo.clientId) : undefined;
