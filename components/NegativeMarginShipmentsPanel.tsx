@@ -252,24 +252,25 @@ const NegativeMarginShipmentsPanel: React.FC<NegativeMarginShipmentsPanelProps> 
     return zeroFreightWithCteRows.filter(r => cteResults[r.shipment.id]?.status === 'ready');
   }, [zeroFreightWithCteRows, cteResults]);
 
-  const handleReadSingleCte = async (row: LossRow, overrideKey?: string) => {
+  const errorCteCorrections = useMemo(() => {
+    return zeroFreightWithCteRows.filter(r => cteResults[r.shipment.id]?.status === 'error');
+  }, [zeroFreightWithCteRows, cteResults]);
+
+  const handleReadSingleCte = async (row: LossRow, overrideKey?: string): Promise<'ok' | 'missing_key' | 'error'> => {
     const key = (overrideKey ?? getStoredGeminiApiKey()).trim();
-    if (!key) {
-      setNeedsApiKey(true);
-      return;
-    }
     setNeedsApiKey(false);
     const ctePaths = row.shipment.documents?.['CT-e'] || [];
-    if (ctePaths.length === 0) return;
+    if (ctePaths.length === 0) return 'error';
 
     setCteResults(prev => ({ ...prev, [row.shipment.id]: { status: 'loading' } }));
     try {
       const data = await extractCteFreightForCorrection({
         ctePaths,
         fallbackTonnage: row.tonnage,
-        apiKey: key,
+        apiKey: key || undefined,
       });
       setCteResults(prev => ({ ...prev, [row.shipment.id]: { status: 'ready', data } }));
+      return 'ok';
     } catch (err: any) {
       if (err?.message === 'MISSING_API_KEY') {
         setNeedsApiKey(true);
@@ -278,21 +279,19 @@ const NegativeMarginShipmentsPanel: React.FC<NegativeMarginShipmentsPanelProps> 
           delete copy[row.shipment.id];
           return copy;
         });
+        return 'missing_key';
       } else {
         setCteResults(prev => ({
           ...prev,
           [row.shipment.id]: { status: 'error', error: err?.message || 'Falha ao ler CT-e' },
         }));
+        return 'error';
       }
     }
   };
 
   const handleBatchScanZeroFreightCtes = async (overrideKey?: string) => {
     const key = (overrideKey ?? getStoredGeminiApiKey()).trim();
-    if (!key) {
-      setNeedsApiKey(true);
-      return;
-    }
     setNeedsApiKey(false);
     const targets = zeroFreightWithCteRows.filter(
       r => cteResults[r.shipment.id]?.status !== 'ready' && cteResults[r.shipment.id]?.status !== 'applied'
@@ -304,7 +303,11 @@ const NegativeMarginShipmentsPanel: React.FC<NegativeMarginShipmentsPanelProps> 
 
     for (let i = 0; i < targets.length; i++) {
       setBatchProgress({ current: i + 1, total: targets.length });
-      await handleReadSingleCte(targets[i], key);
+      const status = await handleReadSingleCte(targets[i], key);
+      if (status === 'missing_key') break;
+      if (i < targets.length - 1) {
+        await new Promise(resolve => setTimeout(resolve, 350));
+      }
     }
 
     setIsBatchScanning(false);
@@ -520,6 +523,18 @@ const NegativeMarginShipmentsPanel: React.FC<NegativeMarginShipmentsPanelProps> 
                   ? `Lendo CT-e ${batchProgress.current} de ${batchProgress.total}...`
                   : `Ler CT-es Zerados (${zeroFreightWithCteRows.length})`}
               </button>
+
+              {errorCteCorrections.length > 0 && !isBatchScanning && (
+                <button
+                  type="button"
+                  onClick={() => handleBatchScanZeroFreightCtes()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm transition-colors"
+                  title="Tentar ler novamente os CT-es que falharam"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Tentar Novamente ({errorCteCorrections.length} com erro)
+                </button>
+              )}
 
               {readyCteCorrections.length > 0 && (
                 <button

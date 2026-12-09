@@ -116,6 +116,9 @@ export function useAuthSession() {
               }
             }
             setCurrentUser(userProfile);
+            if (userProfile.id) {
+              recordUserAccess(userProfile.id, false);
+            }
             console.log('[Auth] Sessão restaurada com sucesso:', userProfile.name);
           } else {
             console.warn('[Auth] Usuário inativo no banco.');

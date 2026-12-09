@@ -1,6 +1,7 @@
-import React from 'react';
-import type { User } from '../types';
+import React, { useEffect, useState } from 'react';
+import type { User, UserAccessLog } from '../types';
 import { Clock, ShieldCheck, Wifi, WifiOff, X } from 'lucide-react';
+import { supabase } from '../supabase';
 
 interface UserAccessModalProps {
   isOpen: boolean;
@@ -10,10 +11,40 @@ interface UserAccessModalProps {
 }
 
 const UserAccessModal: React.FC<UserAccessModalProps> = ({ isOpen, onClose, user, isOnline }) => {
+  const [liveLogs, setLiveLogs] = useState<UserAccessLog[] | null>(null);
+  const [liveLastSeen, setLiveLastSeen] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen || !user?.id) {
+      setLiveLogs(null);
+      setLiveLastSeen(null);
+      return;
+    }
+    let cancelled = false;
+    supabase
+      .from('app_users')
+      .select('permissions')
+      .eq('id', user.id)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (cancelled || !data) return;
+        const perms = typeof data.permissions === 'object' && data.permissions ? data.permissions : {};
+        if (Array.isArray(perms.__accessLogs)) {
+          setLiveLogs(perms.__accessLogs);
+        }
+        if (perms.__lastSeenAt) {
+          setLiveLastSeen(perms.__lastSeenAt);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, user?.id]);
+
   if (!isOpen || !user) return null;
 
-  const accessLogs = user.accessLogs || [];
-  const lastAccess = user.lastSeenAt || accessLogs[0]?.timestamp;
+  const accessLogs = liveLogs ?? user.accessLogs ?? [];
+  const lastAccess = liveLastSeen ?? user.lastSeenAt ?? accessLogs[0]?.timestamp;
 
   const formatDateTime = (ts: string) =>
     new Date(ts).toLocaleString('pt-BR', {

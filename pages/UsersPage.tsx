@@ -1,6 +1,8 @@
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Header from '../components/Header';
+import { supabase } from '../supabase';
+import { toUser } from '../lib/db';
 import UserTable from '../components/UserTable';
 import UserFormModal from '../components/UserFormModal';
 import PermissionsModal from '../components/PermissionsModal';
@@ -31,6 +33,20 @@ const UsersPage: React.FC<UsersPageProps> = ({ users, setUsers, onSaveUser, curr
   const [userToEdit, setUserToEdit] = useState<User | null>(null);
   const [historyUser, setHistoryUser] = useState<User | null>(null);
   const [accessUser, setAccessUser] = useState<User | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    supabase
+      .from('app_users')
+      .select('*')
+      .then(({ data, error }) => {
+        if (cancelled || error || !data) return;
+        setUsers(data.map(toUser));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [setUsers]);
 
   const canCreateUser = can('create', currentUser, 'users-register', profilePermissions);
   const canUpdateUser = can('update', currentUser, 'users-register', profilePermissions);

@@ -1138,8 +1138,11 @@ export async function recordUserAccess(userId: string, isLogin = false): Promise
     const now = new Date().toISOString();
     permissionsObj.__lastSeenAt = now;
 
-    if (isLogin) {
-      const existingLogs = Array.isArray(permissionsObj.__accessLogs) ? permissionsObj.__accessLogs : [];
+    const existingLogs = Array.isArray(permissionsObj.__accessLogs) ? permissionsObj.__accessLogs : [];
+    const lastLogTs = existingLogs[0]?.timestamp ? new Date(existingLogs[0].timestamp).getTime() : 0;
+    const isNewSession = !lastLogTs || (Date.now() - lastLogTs > 15 * 60 * 1000);
+
+    if (isLogin || isNewSession) {
       permissionsObj.__accessLogs = [
         { id: `acc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, timestamp: now },
         ...existingLogs,

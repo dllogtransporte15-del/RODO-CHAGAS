@@ -291,16 +291,90 @@ export interface CteFreightExtraction {
  * o Valor do Pedágio (se houver e não estiver incluso) e o Peso Carregado (em toneladas),
  * e calcula o Frete Empresa por tonelada: (Serviço + Pedágio) / Peso Carregado.
  */
+function parseCteXml(xmlText: string, fallbackTonnage?: number): CteFreightExtraction | null {
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(xmlText, 'text/xml');
+    if (doc.querySelector('parsererror')) return null;
+
+    const getTagText = (tag: string): string | null => {
+      const el = doc.getElementsByTagName(tag)[0] || doc.getElementsByTagNameNS('*', tag)[0];
+      return el?.textContent?.trim() || null;
+    };
+
+    const numeroCte = getTagText('nCT');
+    const vTPrest = parseNumericValue(getTagText('vTPrest'));
+    const vRec = parseNumericValue(getTagText('vRec'));
+    const valorTotalServico = (vTPrest && vTPrest > 0) ? vTPrest : (vRec && vRec > 0 ? vRec : 0);
+    if (valorTotalServico <= 0) return null;
+
+    // Extract toll from <Comp> elements if present
+    let valorPedagio = 0;
+    const comps = Array.from(doc.getElementsByTagName('Comp'));
+    for (const comp of comps) {
+      const xNome = comp.getElementsByTagName('xNome')[0]?.textContent?.toLowerCase() || '';
+      const vComp = parseNumericValue(comp.getElementsByTagName('vComp')[0]?.textContent);
+      if (vComp && vComp > 0 && (xNome.includes('pedag') || xNome.includes('vale'))) {
+        valorPedagio += vComp;
+      }
+    }
+
+    // Extract weight from <infQ> elements (<cUnid> 01=KG, 02=TON)
+    let pesoCarregadoTon: number | null = null;
+    const infQs = Array.from(doc.getElementsByTagName('infQ'));
+    for (const infQ of infQs) {
+      const cUnid = infQ.getElementsByTagName('cUnid')[0]?.textContent?.trim();
+      const tpMed = infQ.getElementsByTagName('tpMed')[0]?.textContent?.toLowerCase() || '';
+      const qCarga = parseNumericValue(infQ.getElementsByTagName('qCarga')[0]?.textContent);
+      if (qCarga && qCarga > 0) {
+        if (cUnid === '02' || tpMed.includes('ton')) {
+          pesoCarregadoTon = Number(qCarga.toFixed(3));
+          break;
+        }
+        if (cUnid === '01' || tpMed.includes('kg') || tpMed.includes('bruto') || tpMed.includes('carga')) {
+          pesoCarregadoTon = normalizeWeightToTons(null, qCarga);
+          break;
+        }
+      }
+    }
+
+    if (!pesoCarregadoTon || pesoCarregadoTon <= 0) {
+      const fallbackQ = parseNumericValue(getTagText('qCarga'));
+      if (fallbackQ && fallbackQ > 0) {
+        pesoCarregadoTon = normalizeWeightToTons(null, fallbackQ);
+      }
+    }
+
+    if ((!pesoCarregadoTon || pesoCarregadoTon <= 0) && fallbackTonnage && fallbackTonnage > 0) {
+      pesoCarregadoTon = fallbackTonnage;
+    }
+
+    if (!pesoCarregadoTon || pesoCarregadoTon <= 0) return null;
+
+    // In CT-e XML, vTPrest already sums all <Comp> components
+    const valorTotalBase = valorTotalServico;
+    const valorPorTonelada = Number((valorTotalBase / pesoCarregadoTon).toFixed(2));
+
+    return {
+      numeroCte,
+      valorTotalServico,
+      valorPedagio,
+      pedagioJaInclusoNoServico: valorPedagio > 0,
+      valorTotalBase,
+      pesoCarregadoTon,
+      valorPorTonelada,
+      observacao: 'Extraído diretamente do XML do CT-e.',
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function extractCteFreightForCorrection(params: {
   ctePaths: string[];
   fallbackTonnage?: number;
   apiKey?: string;
 }): Promise<CteFreightExtraction> {
-  const apiKey = (params.apiKey || getStoredGeminiApiKey()).trim();
-  if (!apiKey) {
-    throw new Error('MISSING_API_KEY');
-  }
-
   const parts: any[] = [];
   let loadedCount = 0;
 
@@ -311,9 +385,24 @@ export async function extractCteFreightForCorrection(params: {
       const resp = await fetch(signedUrl);
       if (!resp.ok) continue;
       const blob = await resp.blob();
+      const nome = extractFileNameFromPath(path);
+      const isXml =
+        path.toLowerCase().split('?')[0].endsWith('.xml') ||
+        blob.type.toLowerCase().includes('xml');
+
+      if (isXml) {
+        const xmlText = await blob.text();
+        const xmlResult = parseCteXml(xmlText, params.fallbackTonnage);
+        if (xmlResult) {
+          return xmlResult;
+        }
+        parts.push({ text: `CT-e XML anexado (${nome}):\n${xmlText.slice(0, 15000)}` });
+        loadedCount += 1;
+        continue;
+      }
+
       const base64 = await blobToBase64(blob);
       const mimeType = inferMimeType(path, blob.type);
-      const nome = extractFileNameFromPath(path);
       parts.push({ text: `CT-e anexado: ${nome}` });
       parts.push({ inlineData: { data: base64, mimeType } });
       loadedCount += 1;
@@ -324,6 +413,11 @@ export async function extractCteFreightForCorrection(params: {
 
   if (loadedCount === 0) {
     throw new Error('Nenhum arquivo de CT-e pôde ser carregado do armazenamento.');
+  }
+
+  const apiKey = (params.apiKey || getStoredGeminiApiKey()).trim();
+  if (!apiKey) {
+    throw new Error('MISSING_API_KEY');
   }
 
   const prompt = `Você é um auditor fiscal/financeiro de transportadora brasileira (Rodochagas Logística).
@@ -355,16 +449,26 @@ Regras críticas:
   let lastError: unknown = null;
 
   for (const model of modelsToTry) {
-    try {
-      const response = await ai.models.generateContent({
-        model,
-        contents: [{ role: 'user', parts }],
-      });
-      rawText = response.text || '';
-      if (rawText.trim()) break;
-    } catch (err) {
-      lastError = err;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents: [{ role: 'user', parts }],
+        });
+        rawText = response.text || '';
+        if (rawText.trim()) break;
+      } catch (err: any) {
+        lastError = err;
+        const msg = String(err?.message || err || '').toLowerCase();
+        const isRateLimit = msg.includes('429') || msg.includes('quota') || msg.includes('resource_exhausted');
+        if (isRateLimit && attempt < 2) {
+          await new Promise(resolve => setTimeout(resolve, (attempt + 1) * 2500));
+          continue;
+        }
+        break;
+      }
     }
+    if (rawText.trim()) break;
   }
 
   if (!rawText.trim()) {
