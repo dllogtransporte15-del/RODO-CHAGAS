@@ -10,7 +10,7 @@ import RecommendedDriversModal from '../components/RecommendedDriversModal';
 import NewShipmentModal from '../components/NewShipmentModal';
 import type { Cargo, Client, Product, Driver, User, ProfilePermissions, Shipment, DailyScheduleEntry, Vehicle, Branch } from '../types';
 import { CargoStatus, UserProfile } from '../types';
-import { can } from '../auth';
+import { can, hasFeature } from '../auth';
 import { StayRecord } from '../utils/toolStorage';
 import type { Ticket, FreightOffer } from '../types';
 
@@ -179,7 +179,7 @@ const LoadsPage: React.FC<LoadsPageProps> = ({ loads, setLoads, clients, product
             dailyBalanceDate={dailyBalanceDate}
             onDailyBalanceDateChange={setDailyBalanceDate}
             onEdit={canUpdate ? handleEditLoad : undefined}
-            onClose={(canDelete || [UserProfile.Supervisor, UserProfile.Coordenador, UserProfile.AgenciadorLider, UserProfile.AgenciadorEmbarque].includes(currentUser.profile)) ? handleCloseLoad : undefined}
+            onClose={(hasFeature(currentUser, 'loads.close', profilePermissions) && (canDelete || [UserProfile.Supervisor, UserProfile.Coordenador, UserProfile.AgenciadorLider, UserProfile.AgenciadorEmbarque].includes(currentUser.profile))) ? handleCloseLoad : undefined}
             onShowHistory={handleShowHistory}
             onReactivate={(currentUser.profile !== UserProfile.Embarcador && currentUser.profile !== UserProfile.Motorista) ? onReactivateLoad : undefined}
             onSuspend={(currentUser.profile !== UserProfile.Embarcador && currentUser.profile !== UserProfile.Motorista) ? onSuspendLoad : undefined}

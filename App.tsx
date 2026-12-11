@@ -7,7 +7,7 @@ import type { Client, Owner, Driver, Vehicle, Product, Cargo, Shipment, User, Pa
 import { CargoStatus, ShipmentStatus, UserProfile, TicketStatus, TicketPriority, DriverClassification, VehicleSetType, VehicleBodyType, REQUIRED_DOCUMENT_MAP, OwnerType, FreightOfferStatus, FreightPricingType, DailyScheduleType } from './types';
 import { formatId } from './utils';
 import { formatCPF } from './utils/formatters';
-import { INITIAL_PERMISSIONS, can } from './auth';
+import { INITIAL_PERMISSIONS, can, hasFeature } from './auth';
 import { useToast } from './hooks/useToast';
 
 // Page Imports
@@ -699,7 +699,7 @@ const App: React.FC = () => {
       const driverCpfClean = (currentUser.email || '').replace(/\D/g, '');
       return shipments.filter(s => (s.driverCpf || '').replace(/\D/g, '') === driverCpfClean);
     }
-    if (currentUser.profile === UserProfile.Embarcador) {
+    if (currentUser.profile === UserProfile.Embarcador && !hasFeature(currentUser, 'scope.view_other_sectors', profilePermissions)) {
       return shipments.filter(s => s.embarcadorId === currentUser.id);
     }
     if (currentUser.profile === UserProfile.Cliente && currentUser.clientId) {
@@ -708,8 +708,11 @@ const App: React.FC = () => {
         );
         return shipments.filter(s => clientCargoIds.has(s.cargoId));
     }
-    // Profiles that see everything
+    // Profiles that see everything (unless scope.view_other_sectors is explicitly revoked)
     if ([UserProfile.Admin, UserProfile.Diretor, UserProfile.Fiscal, UserProfile.Supervisor, UserProfile.AgenciadorLider].includes(currentUser.profile as UserProfile)) {
+      if (currentUser.profile !== UserProfile.Admin && !hasFeature(currentUser, 'scope.view_other_sectors', profilePermissions)) {
+        return shipments.filter(s => s.embarcadorId === currentUser.id || s.createdById === currentUser.id || (currentUser.branchId && s.branchId === currentUser.branchId));
+      }
       return shipments;
     }
 
@@ -1280,9 +1283,9 @@ const App: React.FC = () => {
 
   const handleApproveShipment = async (shipmentId: string) => {
     if (!currentUser) return;
-    const allowedProfiles = [UserProfile.Admin, UserProfile.Diretor, UserProfile.Supervisor, UserProfile.Coordenador];
-    if (!allowedProfiles.includes(currentUser.profile)) {
-      showToast('Apenas Administrador, Diretor ou Supervisor podem aprovar este embarque.', 'error');
+    const allowedProfiles = [UserProfile.Admin, UserProfile.Diretor, UserProfile.Supervisor, UserProfile.Coordenador, UserProfile.AgenciadorLider];
+    if (!allowedProfiles.includes(currentUser.profile) && !hasFeature(currentUser, 'shipments.approve_pending', profilePermissions)) {
+      showToast('Você não tem permissão para aprovar este embarque.', 'error');
       return;
     }
 
@@ -2968,7 +2971,7 @@ const App: React.FC = () => {
           <Route path="/operational-loads" element={<OperationalLoadsPage loads={inProgressLoads} clients={clients} products={products} drivers={drivers} vehicles={vehicles} onCreateShipment={handleCreateShipment} onSaveLoad={handleSaveLoad} onReactivateLoad={handleReactivateLoad} onSuspendLoad={handleSuspendLoad} currentUser={currentUser} profilePermissions={profilePermissions} shipments={visibleShipments} allShipments={shipments} users={users} onDeleteLoad={handleDeleteCargo} onUpdatePrice={handleUpdateShipmentPrice} onRequestLoadOrder={handleRequestLoadOrder} onModalStateChange={setIsAnyModalOpen} onDeleteAttachment={handleDeleteShipmentAttachment} branches={branches} stays={stays} tickets={tickets} onUpdateAttachment={handleUpdateShipmentAttachment} onAddAttachments={handleAddShipmentAttachments} onLogout={handleLogout} companyLogo={companyLogo} />} />
           <Route path="/operational-map" element={<OperationalMapPage cargos={cargos} shipments={shipments} clients={clients} products={products} drivers={drivers} vehicles={vehicles} onCreateShipment={handleCreateShipment} currentUser={currentUser} users={users} onModalStateChange={setIsAnyModalOpen} onDeleteAttachment={handleDeleteShipmentAttachment} companyLogo={companyLogo} />} />
           <Route path="/financial" element={<CommissionsPage shipments={visibleShipments} cargos={cargos} users={users} stays={stays} clients={clients} currentUser={currentUser} companyLogo={companyLogo} />} />
-          <Route path="/reports" element={!can('read', currentUser, 'reports', profilePermissions) ? <Navigate to="/" replace /> : <ReportsPage shipments={visibleShipments} embarcadores={visibleEmbarcadores} cargos={cargos} users={users} currentUser={currentUser} clients={clients} branches={branches} stays={stays} companyLogo={companyLogo} products={products} vehicles={vehicles} />} />
+          <Route path="/reports" element={!can('read', currentUser, 'reports', profilePermissions) ? <Navigate to="/" replace /> : <ReportsPage shipments={visibleShipments} embarcadores={visibleEmbarcadores} cargos={cargos} users={users} currentUser={currentUser} clients={clients} branches={branches} stays={stays} companyLogo={companyLogo} products={products} vehicles={vehicles} profilePermissions={profilePermissions} />} />
           <Route path="/users-register" element={<UsersPage users={users} setUsers={setUsers} onSaveUser={handleSaveUser} currentUser={currentUser} profilePermissions={profilePermissions} onSavePermissions={handleSavePermissions} clients={clients} onDeleteUser={handleDeleteUser} branches={branches} onlineUserIds={onlineUserIds} />} />
           <Route path="/appearance" element={<AppearancePage currentLogo={companyLogo} onSaveLogo={handleSaveLogo} currentTheme={themeImage} onSaveTheme={handleSaveThemeImage} themeMode={themeMode} onSaveThemeMode={handleSaveThemeMode} />} />
           <Route path="/system-monitor" element={<SystemMonitorPage currentUser={currentUser} profilePermissions={profilePermissions} onSavePermissions={handleSavePermissions} />} />

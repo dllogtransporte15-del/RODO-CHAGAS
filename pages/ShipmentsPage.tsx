@@ -15,7 +15,7 @@ import SwapCargoModal from '../components/SwapCargoModal';
 import type { Shipment, Cargo, Client, Driver, User, ProfilePermissions, Product, Vehicle, ShipmentLock } from '../types';
 
 import { ShipmentStatus, UserProfile, REQUIRED_DOCUMENT_MAP } from '../types';
-import { can } from '../auth';
+import { can, hasFeature } from '../auth';
 import { tryAcquireShipmentLock, releaseShipmentLock } from '../lib/db';
 import { useEffect, useRef } from 'react';
 import { StayRecord } from '../utils/toolStorage';
@@ -126,9 +126,12 @@ const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
   const allowedProfilesForActions = [UserProfile.Comercial, ...supervisorRoles, UserProfile.Admin, UserProfile.Diretor, UserProfile.Fiscal];
   const canPerformSpecialActions = currentUser && (allowedProfilesForActions.includes(currentUser.profile) || isFiscalOrAllowedUser);
   
-  const canEditPrice = canUpdate && canPerformSpecialActions;
-  const canCancelShipment = canPerformSpecialActions && (canDelete || currentUser.profile === UserProfile.Fiscal || supervisorRoles.includes(currentUser.profile));
-  const canTransferShipment = (canUpdate || supervisorRoles.includes(currentUser.profile)) && canPerformSpecialActions;
+  const canEditPrice = canUpdate && canPerformSpecialActions && hasFeature(currentUser, 'shipments.edit_price', profilePermissions);
+  const canCancelShipment = canPerformSpecialActions && hasFeature(currentUser, 'shipments.cancel', profilePermissions) && (canDelete || currentUser.profile === UserProfile.Fiscal || supervisorRoles.includes(currentUser.profile));
+  const canTransferShipment = (canUpdate || supervisorRoles.includes(currentUser.profile)) && canPerformSpecialActions && hasFeature(currentUser, 'shipments.transfer', profilePermissions);
+  const canSwapCargo = hasFeature(currentUser, 'shipments.swap_cargo', profilePermissions);
+  const canRevertStatus = hasFeature(currentUser, 'shipments.revert_status', profilePermissions);
+  const canApprovePending = hasFeature(currentUser, 'shipments.approve_pending', profilePermissions) || currentUser.profile === UserProfile.AgenciadorLider;
   const isClient = currentUser.profile === UserProfile.Cliente;
 
   const filteredShipments = useMemo(() => {
@@ -245,7 +248,14 @@ const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
     const userProfile = currentUser.profile;
 
     if (currentStatus === ShipmentStatus.Pendente) {
-      return { allowed: false, reason: 'Embarque pendente de aprovação. Necessário aprovação prévia de supervisor ou diretoria.' };
+      if (hasFeature(currentUser, 'shipments.approve_pending', profilePermissions) || userProfile === UserProfile.AgenciadorLider) {
+        return defaultResponse;
+      }
+      return { allowed: false, reason: 'Embarque pendente de aprovação. Necessário aprovação prévia de supervisor, gestor GO ou diretoria.' };
+    }
+
+    if (!hasFeature(currentUser, 'shipments.advance_status', profilePermissions)) {
+      return { allowed: false, reason: 'Você não tem permissão para avançar o status de embarques.' };
     }
 
     const isFiscalOrAllowed = userProfile === UserProfile.Fiscal || isFiscalOrAllowedUser;
@@ -294,7 +304,7 @@ const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
         canUserAdvanceStatus={canUserAdvanceStatus}
         onMarkArrival={onMarkArrival}
         onDelete={onDeleteShipment}
-        onRevertStatus={onRevertStatus}
+        onRevertStatus={canRevertStatus ? onRevertStatus : undefined}
         onOpenCadastroAntt={handleOpenCadastroAnttModal}
         onOpenEditScheduledDateTime={(shipment) => {
           setSelectedShipment(shipment);
@@ -308,8 +318,9 @@ const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
         products={products}
         companyLogo={companyLogo}
         onDeleteAttachment={onDeleteAttachment}
-        onSwapCargo={handleOpenSwapCargoModal}
-        onApproveShipment={onApproveShipment}
+        onSwapCargo={canSwapCargo ? handleOpenSwapCargoModal : undefined}
+        onApproveShipment={canApprovePending ? onApproveShipment : undefined}
+        canApprovePending={canApprovePending}
         tickets={tickets}
       />
 

@@ -56,6 +56,7 @@ export interface User {
   accessLogs?: UserAccessLog[]; // Histórico de acessos (data/hora de entrada)
   lastSeenAt?: string; // Último heartbeat / acesso registrado
   customPermissions?: { [key in Page]?: CrudPermissions };
+  featurePermissions?: Partial<Record<FeaturePermissionKey, boolean>>;
 }
 
 export enum PaymentMethod {
@@ -394,6 +395,29 @@ export interface Shipment {
 
 
 
+export type FeaturePermissionKey =
+  | 'shipments.approve_pending'
+  | 'shipments.advance_status'
+  | 'shipments.revert_status'
+  | 'shipments.edit_price'
+  | 'shipments.transfer'
+  | 'shipments.swap_cargo'
+  | 'shipments.cancel'
+  | 'shipments.edit_data'
+  | 'loads.close'
+  | 'reports.supervision'
+  | 'reports.shippers'
+  | 'reports.clients'
+  | 'reports.salespersons'
+  | 'reports.branches'
+  | 'reports.stays'
+  | 'reports.operation_time'
+  | 'reports.demand_forecast'
+  | 'scope.view_other_sectors'
+  | 'users.view_access_history'
+  | 'users.copy_access'
+  | 'branches.manage';
+
 export type ProfilePermissions = {
   [profile in UserProfile]?: {
     [page in Page]?: CrudPermissions;
@@ -402,6 +426,9 @@ export type ProfilePermissions = {
   system_settings?: {
     driver_portal_enabled?: boolean;
     pwa_enabled?: boolean;
+  };
+  __featurePermissions?: {
+    [profile in UserProfile]?: Partial<Record<FeaturePermissionKey, boolean>>;
   };
 };
 

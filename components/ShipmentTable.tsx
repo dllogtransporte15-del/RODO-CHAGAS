@@ -56,13 +56,15 @@ interface ShipmentTableProps {
   onDeleteAttachment?: (shipmentId: string, url: string) => Promise<void>;
   onSwapCargo?: (shipment: Shipment) => void;
   onApproveShipment?: (shipmentId: string) => void;
+  canApprovePending?: boolean;
   tickets?: Ticket[];
   hideFilters?: boolean;
   externalSortKey?: string;
   externalSortDir?: 'asc' | 'desc';
 }
 
-const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, allShipments, drivers, cargos, users, vehicles, onAttach, onEditPrice, onCancel, onTransfer, onShowHistory, onShowCargoDetails, canUserAdvanceStatus, onMarkArrival, onDelete, onRevertStatus, onOpenCadastroAntt, onUpdatePrice, onUpdateShipmentData, onAddAttachments, onOpenEditScheduledDateTime, currentUser, activeStatus, clients, products, stays = [], companyLogo, onDeleteAttachment, onSwapCargo, onApproveShipment, tickets = [], hideFilters = false, externalSortKey, externalSortDir }) => {
+const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, allShipments, drivers, cargos, users, vehicles, onAttach, onEditPrice, onCancel, onTransfer, onShowHistory, onShowCargoDetails, canUserAdvanceStatus, onMarkArrival, onDelete, onRevertStatus, onOpenCadastroAntt, onUpdatePrice, onUpdateShipmentData, onAddAttachments, onOpenEditScheduledDateTime, currentUser, activeStatus, clients, products, stays = [], companyLogo, onDeleteAttachment, onSwapCargo, onApproveShipment, canApprovePending, tickets = [], hideFilters = false, externalSortKey, externalSortDir }) => {
+  const canApprovePendingShipment = canApprovePending ?? [UserProfile.Admin, UserProfile.Diretor, UserProfile.Supervisor, UserProfile.Coordenador, UserProfile.AgenciadorLider].includes(currentUser.profile);
   const allShipmentsList = allShipments || shipments;
 
 
@@ -460,7 +462,7 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, allShipments, 
                           <AlertCircle className="w-3 h-3 text-amber-600 dark:text-amber-400" />
                           Pendente
                         </span>
-                        {onApproveShipment && [UserProfile.Admin, UserProfile.Diretor, UserProfile.Supervisor, UserProfile.Coordenador].includes(currentUser.profile) && (
+                        {onApproveShipment && canApprovePendingShipment && (
                           <button
                             type="button"
                             onClick={() => {
@@ -976,7 +978,7 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, allShipments, 
                             <AlertCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                             Pendente de Aprovação
                           </span>
-                          {onApproveShipment && [UserProfile.Admin, UserProfile.Diretor, UserProfile.Supervisor, UserProfile.Coordenador].includes(currentUser.profile) && (
+                          {onApproveShipment && canApprovePendingShipment && (
                             <div className="mt-2 flex items-center gap-1.5">
                               <button
                                 type="button"
@@ -1151,7 +1153,7 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, allShipments, 
                                                               {onShowHistory && <ActionMenuItem icon={HistoryIcon} text="Ver Histórico" onClick={() => onShowHistory(shipment)} />}
                                                               {shipment.status !== ShipmentStatus.Cancelado && (
                                                                   <>
-                                                                      {shipment.status === ShipmentStatus.Pendente && [UserProfile.Admin, UserProfile.Diretor, UserProfile.Supervisor, UserProfile.Coordenador].includes(currentUser.profile) && onApproveShipment && (
+                                                                      {shipment.status === ShipmentStatus.Pendente && canApprovePendingShipment && onApproveShipment && (
                                                                           <ActionMenuItem 
                                                                               icon={CheckCircle2} 
                                                                               text="Aprovar Embarque" 

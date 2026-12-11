@@ -645,6 +645,7 @@ export const toUser = (row: any): User => {
     passwordUpdatedAt: row.password_updated_at || undefined,
     branchId: row.branch_id || undefined,
     customPermissions: row.permissions || undefined,
+    featurePermissions: permissionsObj.__featurePermissions || undefined,
   };
 };
 
@@ -687,6 +688,9 @@ export const fromUser = (u: User | Omit<User, 'id'>) => {
   }
   if ((u as User).lastSeenAt) {
     customPermissions.__lastSeenAt = (u as User).lastSeenAt;
+  }
+  if ((u as User).featurePermissions) {
+    customPermissions.__featurePermissions = (u as User).featurePermissions;
   }
 
   const payload: any = {

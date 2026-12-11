@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Plus, Edit2, Trash2, Building2, MapPin, History } from 'lucide-react';
 import type { Branch, User, ProfilePermissions } from '../types';
 import { UserProfile } from '../types';
+import { hasFeature } from '../auth';
 import BranchFormModal from '../components/BranchFormModal';
 import EntityAuditModal from '../components/EntityAuditModal';
 
@@ -24,7 +25,7 @@ const BranchesPage: React.FC<BranchesPageProps> = ({
   const [branchToEdit, setBranchToEdit] = useState<Branch | null>(null);
   const [auditBranch, setAuditBranch] = useState<Branch | null>(null);
 
-  const canManage = currentUser?.profile === UserProfile.Admin;
+  const canManage = currentUser?.profile === UserProfile.Admin || hasFeature(currentUser, 'branches.manage', profilePermissions);
 
   const handleEdit = (branch: Branch) => {
     setBranchToEdit(branch);

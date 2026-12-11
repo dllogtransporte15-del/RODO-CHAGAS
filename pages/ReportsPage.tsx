@@ -1,7 +1,8 @@
 import React, { useState, useMemo } from 'react';
 import Header from '../components/Header';
-import type { Shipment, User, Cargo, Client, Branch, Product, Vehicle } from '../types';
+import type { Shipment, User, Cargo, Client, Branch, Product, Vehicle, ProfilePermissions } from '../types';
 import { UserProfile, ShipmentStatus, DailyScheduleType, CargoStatus } from '../types';
+import { hasFeature } from '../auth';
 import { BriefcaseIcon } from '../components/icons/BriefcaseIcon';
 import { ShipIcon } from '../components/icons/ShipIcon';
 import { UsersIcon } from '../components/icons/UsersIcon';
@@ -32,11 +33,12 @@ interface ReportsPageProps {
   companyLogo?: string | null;
   products?: Product[];
   vehicles?: Vehicle[];
+  profilePermissions?: ProfilePermissions;
 }
 
 type ActiveReport = 'comercial' | 'embarcadores' | 'clientes' | 'vendedores' | 'tempo-operacao' | 'filiais' | 'estadias' | 'previsao-demandas';
 
-const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, cargos, users, currentUser, clients, branches, stays = [], companyLogo, products = [], vehicles = [] }) => {
+const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, cargos, users, currentUser, clients, branches, stays = [], companyLogo, products = [], vehicles = [], profilePermissions }) => {
   const [activeReport, setActiveReport] = useState<ActiveReport>('comercial');
   const [loadingStays, setLoadingStays] = useState(false);
   
@@ -401,19 +403,20 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
     if (isAgentOnly) {
       return [{ id: 'comercial', label: 'Relatório Supervisão', icon: BriefcaseIcon }];
     }
-    return [
-      ...(canViewCommercialReport ? [{ id: 'comercial', label: 'Relatório Supervisão', icon: BriefcaseIcon }] : []),
-      { id: 'embarcadores', label: 'Embarcadores', icon: ShipIcon },
+    const items = [
+      ...(canViewCommercialReport && hasFeature(currentUser, 'reports.supervision', profilePermissions) ? [{ id: 'comercial', label: 'Relatório Supervisão', icon: BriefcaseIcon }] : []),
+      ...(hasFeature(currentUser, 'reports.shippers', profilePermissions) ? [{ id: 'embarcadores', label: 'Embarcadores', icon: ShipIcon }] : []),
       ...(!isEmbarcador ? [
-        { id: 'clientes', label: 'Clientes', icon: UsersIcon },
-        { id: 'vendedores', label: 'Vendedores', icon: UsersIcon },
-        { id: 'filiais', label: 'Filiais', icon: Building2 },
-        { id: 'estadias', label: 'Financeiro Estadias', icon: DollarSign },
+        ...(hasFeature(currentUser, 'reports.clients', profilePermissions) ? [{ id: 'clientes', label: 'Clientes', icon: UsersIcon }] : []),
+        ...(hasFeature(currentUser, 'reports.salespersons', profilePermissions) ? [{ id: 'vendedores', label: 'Vendedores', icon: UsersIcon }] : []),
+        ...(hasFeature(currentUser, 'reports.branches', profilePermissions) ? [{ id: 'filiais', label: 'Filiais', icon: Building2 }] : []),
+        ...(hasFeature(currentUser, 'reports.stays', profilePermissions) ? [{ id: 'estadias', label: 'Financeiro Estadias', icon: DollarSign }] : []),
       ] : []),
-      { id: 'tempo-operacao', label: 'Tempo de Operação', icon: ClockIcon },
-      { id: 'previsao-demandas', label: 'Previsão de Demandas', icon: TrendingUp },
+      ...(hasFeature(currentUser, 'reports.operation_time', profilePermissions) ? [{ id: 'tempo-operacao', label: 'Tempo de Operação', icon: ClockIcon }] : []),
+      ...(hasFeature(currentUser, 'reports.demand_forecast', profilePermissions) ? [{ id: 'previsao-demandas', label: 'Previsão de Demandas', icon: TrendingUp }] : []),
     ];
-  }, [isAgentOnly, canViewCommercialReport, isEmbarcador]);
+    return items.length > 0 ? items : [{ id: 'embarcadores', label: 'Embarcadores', icon: ShipIcon }];
+  }, [isAgentOnly, canViewCommercialReport, isEmbarcador, currentUser, profilePermissions]);
 
   /* Ensure initial tab is permissible */
   useState(() => {
