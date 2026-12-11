@@ -1,6 +1,6 @@
 
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
-import { format, parseISO, isWithinInterval, startOfDay, endOfDay } from 'date-fns';
+import { format, parseISO, isWithinInterval, startOfDay, endOfDay, differenceInMinutes } from 'date-fns';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { 
@@ -350,6 +350,169 @@ export default function ToolsHistoryPage({ currentUser, shipments = [], cargos =
     });
 
     doc.save(`historico_${activeView}_${format(new Date(), 'yyyyMMdd')}.pdf`);
+  };
+
+  const exportItemDetailsToPDF = (record: StayRecord | QuoteRecord) => {
+    const doc = new jsPDF();
+    const safeFormatDateTime = (iso?: string) => {
+      if (!iso) return '-';
+      try {
+        return format(parseISO(iso), 'dd/MM/yyyy HH:mm');
+      } catch {
+        return iso;
+      }
+    };
+
+    if (activeView === 'estadias') {
+      const s = record as StayRecord;
+      const weight = Number(s.weight) || 0;
+      const valuePerHour = Number(s.valuePerHour) || 0;
+      const tolerance = Number(s.tolerance) || 0;
+
+      let totalMinutes = Math.round((Number(s.totalHours) || 0) * 60);
+      if (s.entryDate && s.exitDate) {
+        try {
+          const diff = differenceInMinutes(parseISO(s.exitDate), parseISO(s.entryDate));
+          if (!Number.isNaN(diff) && diff >= 0) totalMinutes = diff;
+        } catch {
+          // keep fallback from totalHours
+        }
+      }
+      const totalHours = totalMinutes > 0 ? totalMinutes / 60 : Number(s.totalHours) || 0;
+      const chargeableHours = Math.max(0, totalHours - tolerance);
+      const durationH = Math.floor(totalMinutes / 60);
+      const durationM = totalMinutes % 60;
+      const valuePerTon = weight > 0 ? (Number(s.totalValue) || 0) / weight : chargeableHours * valuePerHour;
+
+      doc.setFillColor(15, 23, 42);
+      doc.rect(0, 0, 210, 32, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFontSize(16);
+      doc.text('Proposta e Resumo Detalhado de Estadia', 14, 15);
+      doc.setFontSize(9.5);
+      doc.setTextColor(203, 213, 225);
+      doc.text(
+        `Gerado em ${format(new Date(), 'dd/MM/yyyy HH:mm')}  |  Registro: ${s.id.slice(0, 8)}${s.shipmentId ? `  |  Embarque: ${s.shipmentId}` : ''}`,
+        14,
+        24
+      );
+
+      autoTable(doc, {
+        startY: 40,
+        head: [['Identificação e Dados do Transporte', 'Informação']],
+        body: [
+          ['Cliente', s.clientName || 'Não Informado'],
+          ['Motorista', s.driver || '-'],
+          ['Placa do Veículo', s.plate || '-'],
+          ['Número da Nota Fiscal (NF)', s.invoice || 'Não Informada'],
+          ['Embarque Vinculado', s.shipmentId || 'Não Vinculado'],
+          ['Origem', s.origin || '-'],
+          ['Destino', s.destination || '-'],
+          ['Local da Ocorrência', s.location || '-'],
+          ['Data do Registro', safeFormatDateTime(s.date)],
+        ],
+        theme: 'grid',
+        headStyles: { fillColor: [79, 70, 229], textColor: 255 },
+        columnStyles: { 0: { fontStyle: 'bold', cellWidth: 75 } },
+        styles: { fontSize: 9.5 }
+      });
+
+      const afterFirstY = (doc as any).lastAutoTable.finalY || 40;
+
+      autoTable(doc, {
+        startY: afterFirstY + 8,
+        head: [['Cronologia e Parâmetros da Proposta', 'Detalhe']],
+        body: [
+          ['Horário de Chegada (Entrada)', safeFormatDateTime(s.entryDate)],
+          ['Horário de Saída', safeFormatDateTime(s.exitDate)],
+          ['Tempo Total Decorrido', `${totalHours.toFixed(1).replace('.', ',')} horas (${durationH}h ${durationM}min)`],
+          ['Tolerância', `${tolerance} horas`],
+          ['Horas Cobráveis', `${chargeableHours.toFixed(1).replace('.', ',')} horas`],
+          ['Peso Transportado', `${weight.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} Toneladas`],
+          ['Valor por Tonelada / Hora', `${formatCurrency(valuePerHour)} / Ton-Hora`],
+          ['Valor por Tonelada (Estadia)', `${formatCurrency(valuePerTon)} / Tonelada`],
+        ],
+        theme: 'grid',
+        headStyles: { fillColor: [30, 41, 59], textColor: 255 },
+        columnStyles: { 0: { fontStyle: 'bold', cellWidth: 75 }, 1: { halign: 'right' } },
+        styles: { fontSize: 9.5 }
+      });
+
+      const afterSecondY = (doc as any).lastAutoTable.finalY || afterFirstY + 8;
+
+      const financialRows: [string, string][] = [
+        [
+          'Fórmula Aplicada',
+          `${chargeableHours.toFixed(1).replace('.', ',')}h × ${weight.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}t × ${formatCurrency(valuePerHour)}`
+        ],
+        ['Valor Total da Proposta (Calculado)', formatCurrency(Number(s.totalValue) || 0)],
+      ];
+
+      if (typeof s.approvedValue === 'number' && s.approvedValue > 0) {
+        financialRows.push(['Valor Aprovado (Receita)', formatCurrency(s.approvedValue)]);
+      }
+      if (typeof s.driverPaidValue === 'number' && s.driverPaidValue > 0) {
+        financialRows.push(['Valor Pago ao Motorista (Custo)', formatCurrency(s.driverPaidValue)]);
+      }
+      if ((s.approvedValue || 0) > 0 || (s.driverPaidValue || 0) > 0) {
+        financialRows.push([
+          'Lucro Líquido da Estadia',
+          formatCurrency((s.approvedValue || 0) - (s.driverPaidValue || 0))
+        ]);
+      }
+      financialRows.push(['Status', s.status || 'Calculada']);
+
+      autoTable(doc, {
+        startY: afterSecondY + 8,
+        head: [['Resumo Financeiro da Estadia', 'Valor']],
+        body: financialRows,
+        theme: 'grid',
+        headStyles: { fillColor: [15, 23, 42], textColor: 255 },
+        columnStyles: { 0: { fontStyle: 'bold', cellWidth: 85 }, 1: { halign: 'right', fontStyle: 'bold' } },
+        styles: { fontSize: 10 }
+      });
+
+      const plateSlug = (s.plate || 'registro').replace(/[^a-zA-Z0-9_-]/g, '');
+      const nfSlug = s.invoice ? `_NF_${s.invoice.replace(/[^a-zA-Z0-9_-]/g, '')}` : '';
+      doc.save(`proposta_estadia_${plateSlug}${nfSlug}.pdf`);
+      return;
+    }
+
+    const q = record as QuoteRecord;
+    doc.setFillColor(15, 23, 42);
+    doc.rect(0, 0, 210, 32, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(16);
+    doc.text('Resumo Detalhado da Cotação de Frete', 14, 15);
+    doc.setFontSize(9.5);
+    doc.setTextColor(203, 213, 225);
+    doc.text(`Gerado em ${format(new Date(), 'dd/MM/yyyy HH:mm')}  |  Data da Cotação: ${safeFormatDateTime(q.date)}`, 14, 24);
+
+    autoTable(doc, {
+      startY: 40,
+      head: [['Especificação', 'Detalhes']],
+      body: [
+        ['Cliente', q.clientName || 'Não Informado'],
+        ['Origem', q.origin || '-'],
+        ['Destino', q.destination || '-'],
+        ['Distância Total', `${(q.distance || 0).toFixed(0)} km`],
+        ['Configuração de Eixos', `${q.axes} Eixos`],
+        ['Tipo de Mercadoria', q.cargoType || '-'],
+        ['Peso', `${q.weight || 0} Toneladas`],
+        ['Frete Empresa / Tonelada', formatCurrency(q.companyFreightPerTon || 0)],
+        ['Frete Empresa Total', formatCurrency(q.companyTotalFreight || 0)],
+        ['Frete Motorista / Tonelada', formatCurrency(q.driverFreightPerTon || 0)],
+        ['Pedágio Estimado', formatCurrency(q.tollValue || 0)],
+        ['Margem Pretendida', `${q.margin}%`],
+        ['Lucro Operacional', `${formatCurrency(q.carrierNetProfit || 0)} (${(q.carrierProfitMargin || 0).toFixed(1)}%)`],
+      ],
+      theme: 'grid',
+      headStyles: { fillColor: [79, 70, 229], textColor: 255 },
+      columnStyles: { 0: { fontStyle: 'bold', cellWidth: 80 } },
+      styles: { fontSize: 9.5 }
+    });
+
+    doc.save(`detalhes_cotacao_${(q.id || 'registro').slice(0, 8)}.pdf`);
   };
 
   return (
@@ -734,7 +897,7 @@ export default function ToolsHistoryPage({ currentUser, shipments = [], cargos =
                           <button onClick={() => exportToXML(item, activeView === 'estadias' ? 'Stay' : 'Freight')} className="flex items-center px-4 py-2 border border-slate-200 dark:border-gray-600 text-slate-600 dark:text-gray-300 rounded-xl text-xs font-bold hover:bg-slate-50 dark:hover:bg-gray-700 transition-all">
                              <FileCode className="w-3.5 h-3.5 mr-2 text-indigo-500" /> XML NFe
                           </button>
-                          <button className="flex items-center px-4 py-2 border border-slate-200 dark:border-gray-600 text-slate-600 dark:text-gray-300 rounded-xl text-xs font-bold hover:bg-slate-50 dark:hover:bg-gray-700 transition-all">
+                          <button onClick={() => exportItemDetailsToPDF(item)} className="flex items-center px-4 py-2 border border-slate-200 dark:border-gray-600 text-slate-600 dark:text-gray-300 rounded-xl text-xs font-bold hover:bg-slate-50 dark:hover:bg-gray-700 transition-all">
                              <FileText className="w-3.5 h-3.5 mr-2 text-slate-400" /> Detalhes PDF
                           </button>
                        </div>
