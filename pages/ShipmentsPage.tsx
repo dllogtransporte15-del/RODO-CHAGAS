@@ -247,8 +247,24 @@ const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
     const currentStatus = shipment.status;
     const userProfile = currentUser.profile;
 
+    const TRANSITION_FEATURE_MAP: Partial<Record<ShipmentStatus, Parameters<typeof hasFeature>[1]>> = {
+      [ShipmentStatus.Pendente]: 'shipments.transition.pendente_to_seguradora',
+      [ShipmentStatus.AguardandoSeguradora]: 'shipments.transition.seguradora_to_precadastro',
+      [ShipmentStatus.PreCadastro]: 'shipments.transition.precadastro_to_carregamento',
+      [ShipmentStatus.AguardandoCarregamento]: 'shipments.transition.carregamento_to_nota',
+      [ShipmentStatus.AguardandoNota]: 'shipments.transition.nota_to_adiantamento',
+      [ShipmentStatus.AguardandoAdiantamento]: 'shipments.transition.adiantamento_to_agendamento',
+      [ShipmentStatus.AguardandoAgendamento]: 'shipments.transition.agendamento_to_descarga',
+      [ShipmentStatus.AguardandoDescarga]: 'shipments.transition.descarga_to_saldo',
+      [ShipmentStatus.AguardandoPagamentoSaldo]: 'shipments.transition.saldo_to_finalizado',
+    };
+
     if (currentStatus === ShipmentStatus.Pendente) {
-      if (hasFeature(currentUser, 'shipments.approve_pending', profilePermissions) || userProfile === UserProfile.AgenciadorLider) {
+      if (
+        hasFeature(currentUser, 'shipments.transition.pendente_to_seguradora', profilePermissions) ||
+        hasFeature(currentUser, 'shipments.approve_pending', profilePermissions) ||
+        userProfile === UserProfile.AgenciadorLider
+      ) {
         return defaultResponse;
       }
       return { allowed: false, reason: 'Embarque pendente de aprovação. Necessário aprovação prévia de supervisor, gestor GO ou diretoria.' };
@@ -256,6 +272,11 @@ const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
 
     if (!hasFeature(currentUser, 'shipments.advance_status', profilePermissions)) {
       return { allowed: false, reason: 'Você não tem permissão para avançar o status de embarques.' };
+    }
+
+    const transitionFeature = TRANSITION_FEATURE_MAP[currentStatus];
+    if (transitionFeature && !hasFeature(currentUser, transitionFeature, profilePermissions)) {
+      return { allowed: false, reason: `Você não tem permissão para avançar embarques a partir de "${currentStatus}".` };
     }
 
     const isFiscalOrAllowed = userProfile === UserProfile.Fiscal || isFiscalOrAllowedUser;

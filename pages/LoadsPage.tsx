@@ -181,8 +181,8 @@ const LoadsPage: React.FC<LoadsPageProps> = ({ loads, setLoads, clients, product
             onEdit={canUpdate ? handleEditLoad : undefined}
             onClose={(hasFeature(currentUser, 'loads.close', profilePermissions) && (canDelete || [UserProfile.Supervisor, UserProfile.Coordenador, UserProfile.AgenciadorLider, UserProfile.AgenciadorEmbarque].includes(currentUser.profile))) ? handleCloseLoad : undefined}
             onShowHistory={handleShowHistory}
-            onReactivate={(currentUser.profile !== UserProfile.Embarcador && currentUser.profile !== UserProfile.Motorista) ? onReactivateLoad : undefined}
-            onSuspend={(currentUser.profile !== UserProfile.Embarcador && currentUser.profile !== UserProfile.Motorista) ? onSuspendLoad : undefined}
+            onReactivate={(hasFeature(currentUser, 'loads.suspend_reactivate', profilePermissions) && currentUser.profile !== UserProfile.Embarcador && currentUser.profile !== UserProfile.Motorista) ? onReactivateLoad : undefined}
+            onSuspend={(hasFeature(currentUser, 'loads.suspend_reactivate', profilePermissions) && currentUser.profile !== UserProfile.Embarcador && currentUser.profile !== UserProfile.Motorista) ? onSuspendLoad : undefined}
             onEditSchedule={canUpdate ? handleEditSchedule : undefined}
             onShowDetails={handleShowDetails}
             onShowShipments={handleShowShipments}

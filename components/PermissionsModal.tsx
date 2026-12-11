@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import type { ProfilePermissions, Page, CrudPermissions, User, FeaturePermissionKey } from '../types';
 import { UserProfile } from '../types';
 import { DEFAULT_FEATURE_PERMISSIONS, INITIAL_PERMISSIONS } from '../auth';
@@ -76,18 +76,34 @@ const FEATURE_GROUPS: {
   items: { key: FeaturePermissionKey; label: string; hint: string }[];
 }[] = [
   {
-    title: 'Embarques & Cargas (Ações Avançadas)',
-    description: 'Controle fino sobre transições de status, preços e operações em embarques e cargas',
+    title: 'Embarques — Transição de Status (Etapa a Etapa)',
+    description: 'Defina exatamente quais etapas do embarque o perfil ou usuário pode aprovar e avançar',
     items: [
-      { key: 'shipments.approve_pending', label: 'Aprovar Embarque Pendente (Ordem de Carregamento)', hint: 'Libera embarques pendentes para a Seguradora' },
-      { key: 'shipments.advance_status', label: 'Transitar / Avançar Status do Embarque', hint: 'Permite avançar o embarque entre etapas' },
+      { key: 'shipments.transition.pendente_to_seguradora', label: 'Pendente → Ag. Seguradora (Aprovar Ordem)', hint: 'Autorizar ordem de carregamento pendente' },
+      { key: 'shipments.transition.seguradora_to_precadastro', label: 'Ag. Seguradora → Pré-cadastro', hint: 'Avançar da seguradora para pré-cadastro' },
+      { key: 'shipments.transition.precadastro_to_carregamento', label: 'Pré-cadastro → Ag. Carregamento', hint: 'Liberar cadastro para carregamento' },
+      { key: 'shipments.transition.carregamento_to_nota', label: 'Ag. Carregamento → Ag. Nota', hint: 'Registrar carregamento e avançar para nota' },
+      { key: 'shipments.transition.nota_to_adiantamento', label: 'Ag. Nota → Ag. Adiantamento', hint: 'Anexar NF/CT-e e enviar para adiantamento' },
+      { key: 'shipments.transition.adiantamento_to_agendamento', label: 'Ag. Adiantamento → Ag. Agendamento', hint: 'Confirmar adiantamento e enviar para agendamento' },
+      { key: 'shipments.transition.agendamento_to_descarga', label: 'Ag. Agendamento → Ag. Descarga', hint: 'Confirmar agendamento para descarga' },
+      { key: 'shipments.transition.descarga_to_saldo', label: 'Ag. Descarga → Ag. Saldo', hint: 'Registrar descarga e liberar para pagamento de saldo' },
+      { key: 'shipments.transition.saldo_to_finalizado', label: 'Ag. Saldo → Finalizado', hint: 'Confirmar saldo e finalizar o embarque' },
+    ],
+  },
+  {
+    title: 'Embarques & Cargas (Ações Avançadas)',
+    description: 'Controle fino sobre ações operacionais e financeiras em embarques e cargas',
+    items: [
+      { key: 'shipments.approve_pending', label: 'Aprovar Embarque Pendente (Atalho)', hint: 'Exibe o botão Aprovar em embarques pendentes' },
+      { key: 'shipments.advance_status', label: 'Permissão Geral para Avançar Status', hint: 'Habilita o botão Anexar e Avançar' },
       { key: 'shipments.revert_status', label: 'Reverter Status do Embarque', hint: 'Permite voltar o embarque para a etapa anterior' },
-      { key: 'shipments.edit_price', label: 'Editar Preços / Valores do Embarque', hint: 'Alterar frete motorista e frete empresa' },
+      { key: 'shipments.edit_price', label: 'Alterar Preços / Valores do Embarque', hint: 'Alterar frete motorista e frete empresa' },
       { key: 'shipments.transfer', label: 'Transferir Embarque (Operador)', hint: 'Alterar o responsável/solicitante do embarque' },
-      { key: 'shipments.swap_cargo', label: 'Trocar Carga do Embarque', hint: 'Realocar embarque para outra carga' },
+      { key: 'shipments.swap_cargo', label: 'Alterar o Embarque de Carga (Trocar Carga)', hint: 'Realocar embarque para outra carga' },
       { key: 'shipments.cancel', label: 'Cancelar Embarque', hint: 'Permite cancelar embarques ativos' },
       { key: 'shipments.edit_data', label: 'Editar Dados do Embarque', hint: 'Editar motorista, placas, tonelagem e dados bancários' },
-      { key: 'loads.close', label: 'Fechar / Suspender Carga', hint: 'Permite encerrar ou suspender cargas cadastradas' },
+      { key: 'loads.close', label: 'Fechar Carga', hint: 'Permite encerrar/fechar cargas cadastradas' },
+      { key: 'loads.suspend_reactivate', label: 'Suspender / Reativar Carga', hint: 'Permite suspender ou reativar cargas' },
     ],
   },
   {
@@ -106,9 +122,10 @@ const FEATURE_GROUPS: {
     ],
   },
   {
-    title: 'Usuários & Filiais (Administração)',
-    description: 'Permissões sensíveis de controle de acessos e filiais',
+    title: 'Ferramentas, Usuários & Filiais',
+    description: 'Permissões sensíveis de ferramentas, controle de acessos e filiais',
     items: [
+      { key: 'tools.cte_correction', label: 'Correção Automática via CT-e (Inteligência)', hint: 'Ler e corrigir fretes via CT-e na Inteligência Operacional' },
       { key: 'users.view_access_history', label: 'Ver Monitor e Histórico de Acessos', hint: 'Visualizar entradas, último acesso e status online dos usuários' },
       { key: 'users.copy_access', label: 'Copiar Acesso / Resetar Senha Padrão', hint: 'Botão Copiar Acesso e reset para Rodo2026' },
       { key: 'branches.manage', label: 'Cadastrar / Editar / Excluir Filiais', hint: 'Gerenciar unidades na tela de Filiais' },
@@ -128,36 +145,43 @@ const PermissionsModal: React.FC<PermissionsModalProps> = ({
   const [editableUserPermissions, setEditableUserPermissions] = useState<{ [key in Page]?: CrudPermissions }>({});
   const [editableUserFeatures, setEditableUserFeatures] = useState<Partial<Record<FeaturePermissionKey, boolean>>>({});
   const [selectedUserId, setSelectedUserId] = useState<string>('');
+  const wasOpenRef = useRef(false);
+  const lastLoadedUserKeyRef = useRef<string>('');
 
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !wasOpenRef.current) {
       setEditableProfilePermissions(JSON.parse(JSON.stringify(permissions || {})));
       const firstNonAdminUser = users.find(u => u.profile !== UserProfile.Admin);
       if (firstNonAdminUser && !selectedUserId) setSelectedUserId(firstNonAdminUser.id);
       setSearchTerm('');
+      lastLoadedUserKeyRef.current = '';
     }
-  }, [permissions, isOpen, users]);
+    wasOpenRef.current = isOpen;
+  }, [isOpen, permissions, users, selectedUserId]);
 
   useEffect(() => {
-    if (mode === 'user' && selectedUserId) {
-      const user = users.find(u => u.id === selectedUserId);
-      if (user) {
-        const baseProfilePerms = permissions[user.profile] || INITIAL_PERMISSIONS[user.profile] || {};
-        if (user.customPermissions) {
-          setEditableUserPermissions(JSON.parse(JSON.stringify({ ...baseProfilePerms, ...user.customPermissions })));
-        } else {
-          setEditableUserPermissions(JSON.parse(JSON.stringify(baseProfilePerms)));
-        }
+    if (!isOpen || mode !== 'user' || !selectedUserId) return;
+    const loadKey = `${selectedUserId}:${mode}`;
+    if (lastLoadedUserKeyRef.current === loadKey) return;
 
-        const baseFeatures = {
-          ...(DEFAULT_FEATURE_PERMISSIONS[user.profile] || {}),
-          ...(permissions.__featurePermissions?.[user.profile] || {}),
-          ...(user.featurePermissions || {}),
-        };
-        setEditableUserFeatures(baseFeatures);
+    const user = users.find(u => u.id === selectedUserId);
+    if (user) {
+      const baseProfilePerms = permissions[user.profile] || INITIAL_PERMISSIONS[user.profile] || {};
+      if (user.customPermissions) {
+        setEditableUserPermissions(JSON.parse(JSON.stringify({ ...baseProfilePerms, ...user.customPermissions })));
+      } else {
+        setEditableUserPermissions(JSON.parse(JSON.stringify(baseProfilePerms)));
       }
+
+      const baseFeatures = {
+        ...(DEFAULT_FEATURE_PERMISSIONS[user.profile] || {}),
+        ...(permissions.__featurePermissions?.[user.profile] || {}),
+        ...(user.featurePermissions || {}),
+      };
+      setEditableUserFeatures(baseFeatures);
+      lastLoadedUserKeyRef.current = loadKey;
     }
-  }, [selectedUserId, mode, users, permissions]);
+  }, [isOpen, selectedUserId, mode, users, permissions]);
 
   const handleProfileCheckboxChange = (page: Page, action: keyof CrudPermissions) => {
     setEditableProfilePermissions(prev => {
