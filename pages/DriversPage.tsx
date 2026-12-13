@@ -41,6 +41,7 @@ const DriversPage: React.FC<DriversPageProps> = ({
   const [selectedDriverForHistory, setSelectedDriverForHistory] = useState<Driver | null>(null);
   
   const [filters, setFilters] = useState<DriverFilters>({
+    search: '',
     name: '',
     cpf: '',
     cnh: '',
@@ -49,6 +50,7 @@ const DriversPage: React.FC<DriversPageProps> = ({
     classification: [],
     ownerNames: [],
     status: [],
+    hasApp: '',
   });
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -58,6 +60,15 @@ const DriversPage: React.FC<DriversPageProps> = ({
 
   const filteredDrivers = useMemo(() => {
     return drivers.filter(driver => {
+      const ownerName = owners.find(o => o.id === driver.ownerId)?.name || '';
+      const q = filters.search.trim().toLowerCase();
+      const searchMatch = !q ||
+        driver.name.toLowerCase().includes(q) ||
+        driver.cpf.toLowerCase().includes(q) ||
+        driver.cnh.toLowerCase().includes(q) ||
+        driver.phone.toLowerCase().includes(q) ||
+        ownerName.toLowerCase().includes(q);
+
       const nameMatch = !filters.name || driver.name.toLowerCase().includes(filters.name.toLowerCase());
       const cpfMatch = !filters.cpf || driver.cpf.includes(filters.cpf);
       const cnhMatch = !filters.cnh || driver.cnh.includes(filters.cnh);
@@ -67,8 +78,6 @@ const DriversPage: React.FC<DriversPageProps> = ({
       const dddMatch = filters.ddd.length === 0 || filters.ddd.includes(driverDdd);
       
       const classificationMatch = filters.classification.length === 0 || filters.classification.includes(driver.classification);
-      
-      const ownerName = owners.find(o => o.id === driver.ownerId)?.name || '';
       const ownerMatch = filters.ownerNames.length === 0 || filters.ownerNames.includes(ownerName);
       
       let statusMatch = true;
@@ -77,9 +86,11 @@ const DriversPage: React.FC<DriversPageProps> = ({
           statusMatch = filters.status.includes(isDriverActive);
       }
 
-      return nameMatch && cpfMatch && cnhMatch && phoneMatch && dddMatch && classificationMatch && ownerMatch && statusMatch;
+      const appMatch = !filters.hasApp || (filters.hasApp === 'yes' ? !!driver.has_app : !driver.has_app);
+
+      return searchMatch && nameMatch && cpfMatch && cnhMatch && phoneMatch && dddMatch && classificationMatch && ownerMatch && statusMatch && appMatch;
     });
-  }, [drivers, filters]);
+  }, [drivers, owners, filters]);
 
   const handleOpenModal = () => {
     setDriverToEdit(null);
@@ -325,7 +336,9 @@ const DriversPage: React.FC<DriversPageProps> = ({
           drivers={drivers}
           owners={owners} 
           filters={filters} 
-          onFilterChange={setFilters} 
+          onFilterChange={setFilters}
+          totalCount={drivers.length}
+          filteredCount={filteredDrivers.length}
         />
 
         <DriverTable 

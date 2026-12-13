@@ -1,9 +1,10 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import Header from '../components/Header';
 import FreightOffersList from '../components/FreightOffersList';
+import UnifiedFilterBar, { filterInputClass, filterLabelClass } from '../components/UnifiedFilterBar';
 import type { FreightOffer, Client, Product, Cargo, User } from '../types';
 import { FreightOfferStatus, UserProfile } from '../types';
-import { HistoryIcon, FilterIcon, SearchIcon, RefreshCwIcon, ChevronLeft, ChevronRight, Building2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 interface FreightOffersHistoryPageProps {
   freightOffers: FreightOffer[];
@@ -26,33 +27,72 @@ const FreightOffersHistoryPage: React.FC<FreightOffersHistoryPageProps> = ({
   onDeleteFreightOffer,
   onConvertToCargo
 }) => {
+  const [searchTerm, setSearchTerm] = useState<string>('');
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [filterClientId, setFilterClientId] = useState<string>('all');
+  const [filterProductId, setFilterProductId] = useState<string>('all');
   const [filterOrigin, setFilterOrigin] = useState<string>('');
   const [filterDestination, setFilterDestination] = useState<string>('');
   const [filterRecipientClient, setFilterRecipientClient] = useState<string>('');
+  const [filterStartDate, setFilterStartDate] = useState<string>('');
+  const [filterEndDate, setFilterEndDate] = useState<string>('');
 
   const filteredOffers = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
     return freightOffers.filter(offer => {
       if (currentUser?.profile === UserProfile.Cliente && currentUser?.clientId) {
         if (offer.clientId !== currentUser.clientId) return false;
       }
       if (filterStatus !== 'all' && offer.status !== filterStatus) return false;
       if (filterClientId !== 'all' && offer.clientId !== filterClientId) return false;
+      if (filterProductId !== 'all' && offer.productId !== filterProductId) return false;
       if (filterOrigin && !offer.origin.toLowerCase().includes(filterOrigin.toLowerCase())) return false;
       if (filterDestination && !offer.destination.toLowerCase().includes(filterDestination.toLowerCase())) return false;
       if (filterRecipientClient && (!offer.recipientClient || !offer.recipientClient.toLowerCase().includes(filterRecipientClient.toLowerCase()))) return false;
+      if (filterStartDate && new Date(offer.createdAt) < new Date(filterStartDate)) return false;
+      if (filterEndDate) {
+        const end = new Date(filterEndDate);
+        end.setHours(23, 59, 59, 999);
+        if (new Date(offer.createdAt) > end) return false;
+      }
+      if (q) {
+        const clientName = clients.find(c => c.id === offer.clientId)?.nomeFantasia || clients.find(c => c.id === offer.clientId)?.razaoSocial || '';
+        const productName = products.find(p => p.id === offer.productId)?.name || '';
+        const matchesQ =
+          offer.id.toLowerCase().includes(q) ||
+          (offer.displayId && offer.displayId.toLowerCase().includes(q)) ||
+          offer.origin.toLowerCase().includes(q) ||
+          offer.destination.toLowerCase().includes(q) ||
+          clientName.toLowerCase().includes(q) ||
+          productName.toLowerCase().includes(q) ||
+          (offer.recipientClient && offer.recipientClient.toLowerCase().includes(q));
+        if (!matchesQ) return false;
+      }
       if (currentUser?.profile !== UserProfile.Embarcador && currentUser?.profile !== UserProfile.Cliente && offer.driverId) return false;
       return true;
     }).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-  }, [freightOffers, filterStatus, filterClientId, filterOrigin, filterDestination, filterRecipientClient, currentUser]);
+  }, [freightOffers, clients, products, searchTerm, filterStatus, filterClientId, filterProductId, filterOrigin, filterDestination, filterRecipientClient, filterStartDate, filterEndDate, currentUser]);
+
+  const activeFiltersCount =
+    (filterStatus !== 'all' ? 1 : 0) +
+    (filterClientId !== 'all' ? 1 : 0) +
+    (filterProductId !== 'all' ? 1 : 0) +
+    (filterOrigin ? 1 : 0) +
+    (filterDestination ? 1 : 0) +
+    (filterRecipientClient ? 1 : 0) +
+    (filterStartDate ? 1 : 0) +
+    (filterEndDate ? 1 : 0);
 
   const clearFilters = () => {
+    setSearchTerm('');
     setFilterStatus('all');
     setFilterClientId('all');
+    setFilterProductId('all');
     setFilterOrigin('');
     setFilterDestination('');
     setFilterRecipientClient('');
+    setFilterStartDate('');
+    setFilterEndDate('');
   };
 
   const itemsPerPage = 40;
@@ -120,103 +160,115 @@ const FreightOffersHistoryPage: React.FC<FreightOffersHistoryPageProps> = ({
     <div className="space-y-6 w-full">
       <Header title="Histórico de Ofertas de Frete" />
       
-      <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm p-6">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="p-2 bg-indigo-100 dark:bg-indigo-900/50 rounded-lg text-indigo-600 dark:text-indigo-400">
-            <FilterIcon className="w-5 h-5" />
+      <UnifiedFilterBar
+        searchTerm={searchTerm}
+        onSearchChange={setSearchTerm}
+        searchPlaceholder="Buscar por #ID, cliente, destinatário, produto, origem ou destino..."
+        activeFiltersCount={activeFiltersCount}
+        onClearFilters={clearFilters}
+        totalCount={freightOffers.length}
+        filteredCount={filteredOffers.length}
+        countLabel="ofertas"
+        inlineControls={
+          <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-900/60 px-2.5 h-8 rounded-xl border border-slate-200 dark:border-slate-700">
+            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">De:</span>
+            <input
+              type="date"
+              value={filterStartDate}
+              onChange={(e) => setFilterStartDate(e.target.value)}
+              className="bg-transparent text-xs font-medium text-slate-800 dark:text-slate-100 outline-none"
+              title="Data Início"
+            />
+            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 pl-1">Até:</span>
+            <input
+              type="date"
+              value={filterEndDate}
+              onChange={(e) => setFilterEndDate(e.target.value)}
+              className="bg-transparent text-xs font-medium text-slate-800 dark:text-slate-100 outline-none"
+              title="Data Fim"
+            />
           </div>
+        }
+      >
+        {currentUser?.profile !== UserProfile.Cliente && (
           <div>
-            <h2 className="text-lg font-bold text-gray-800 dark:text-white">Filtros de Busca</h2>
-            <p className="text-sm text-gray-500 dark:text-gray-400">Encontre ofertas específicas utilizando os filtros abaixo</p>
-          </div>
-        </div>
-
-        <div className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 mb-6`}>
-          {currentUser?.profile !== UserProfile.Cliente && (
-            <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Cliente</label>
-              <select
-                value={filterClientId}
-                onChange={(e) => setFilterClientId(e.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:ring-2 focus:ring-primary focus:border-primary text-sm"
-              >
-                <option value="all">Todos os Clientes</option>
-                {clients.map(client => (
-                  <option key={client.id} value={client.id}>
-                    {client.nomeFantasia || client.razaoSocial}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Status</label>
+            <label className={filterLabelClass}>Cliente</label>
             <select
-              value={filterStatus}
-              onChange={(e) => setFilterStatus(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:ring-2 focus:ring-primary focus:border-primary text-sm"
+              value={filterClientId}
+              onChange={(e) => setFilterClientId(e.target.value)}
+              className={filterInputClass}
             >
-              <option value="all">Todos os Status</option>
-              {Object.values(FreightOfferStatus).map(status => (
-                <option key={status} value={status}>{status}</option>
+              <option value="all">Todos os Clientes</option>
+              {clients.map(client => (
+                <option key={client.id} value={client.id}>
+                  {client.nomeFantasia || client.razaoSocial}
+                </option>
               ))}
             </select>
           </div>
+        )}
 
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Origem</label>
-            <div className="relative">
-              <input
-                type="text"
-                value={filterOrigin}
-                onChange={(e) => setFilterOrigin(e.target.value)}
-                placeholder="Buscar por origem..."
-                className="w-full pl-9 pr-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:ring-2 focus:ring-primary focus:border-primary text-sm"
-              />
-              <SearchIcon className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 transform -translate-y-1/2" />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Destino</label>
-            <div className="relative">
-              <input
-                type="text"
-                value={filterDestination}
-                onChange={(e) => setFilterDestination(e.target.value)}
-                placeholder="Buscar por destino..."
-                className="w-full pl-9 pr-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:ring-2 focus:ring-primary focus:border-primary text-sm"
-              />
-              <SearchIcon className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 transform -translate-y-1/2" />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Cliente Destinatário</label>
-            <div className="relative">
-              <input
-                type="text"
-                value={filterRecipientClient}
-                onChange={(e) => setFilterRecipientClient(e.target.value)}
-                placeholder="Buscar por destinatário..."
-                className="w-full pl-9 pr-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:ring-2 focus:ring-primary focus:border-primary text-sm"
-              />
-              <Building2 className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 transform -translate-y-1/2" />
-            </div>
-          </div>
-        </div>
-
-        <div className="flex justify-end">
-          <button
-            onClick={clearFilters}
-            className="px-4 py-2 text-sm font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors flex items-center gap-2"
+        <div>
+          <label className={filterLabelClass}>Status</label>
+          <select
+            value={filterStatus}
+            onChange={(e) => setFilterStatus(e.target.value)}
+            className={filterInputClass}
           >
-            <RefreshCwIcon className="w-4 h-4" />
-            Limpar Filtros
-          </button>
+            <option value="all">Todos os Status</option>
+            {Object.values(FreightOfferStatus).map(status => (
+              <option key={status} value={status}>{status}</option>
+            ))}
+          </select>
         </div>
-      </div>
+
+        <div>
+          <label className={filterLabelClass}>Produto</label>
+          <select
+            value={filterProductId}
+            onChange={(e) => setFilterProductId(e.target.value)}
+            className={filterInputClass}
+          >
+            <option value="all">Todos os Produtos</option>
+            {products.map(p => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className={filterLabelClass}>Origem</label>
+          <input
+            type="text"
+            value={filterOrigin}
+            onChange={(e) => setFilterOrigin(e.target.value)}
+            placeholder="Buscar por origem..."
+            className={filterInputClass}
+          />
+        </div>
+
+        <div>
+          <label className={filterLabelClass}>Destino</label>
+          <input
+            type="text"
+            value={filterDestination}
+            onChange={(e) => setFilterDestination(e.target.value)}
+            placeholder="Buscar por destino..."
+            className={filterInputClass}
+          />
+        </div>
+
+        <div>
+          <label className={filterLabelClass}>Cliente Destinatário</label>
+          <input
+            type="text"
+            value={filterRecipientClient}
+            onChange={(e) => setFilterRecipientClient(e.target.value)}
+            placeholder="Buscar por destinatário..."
+            className={filterInputClass}
+          />
+        </div>
+      </UnifiedFilterBar>
 
       <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm overflow-hidden">
         <FreightOffersList

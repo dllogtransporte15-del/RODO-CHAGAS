@@ -67,6 +67,8 @@ interface OperatorStats {
   effectiveTonnage: number;
   commission: number;
   commissionLabel?: string;
+  commissionTitle?: string;
+  commissionSubtitle?: string;
 }
 
 interface MetricCardProps {
@@ -269,12 +271,26 @@ const ShipperReport: React.FC<ShipperReportProps> = ({ shipments, cargos, client
                   : `${shipperPct}% s/ Lucro (Matriz)`)
               : `R$ ${ratePerTon.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/ton`;
 
+            const formattedRateShort = ratePerTon % 1 !== 0
+              ? ratePerTon.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+              : ratePerTon.toString();
+            const formattedRateFull = ratePerTon.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+            const commissionTitle = isPctModel
+              ? `Comissão (${shipperPct}%)`
+              : `Comissão (R$ ${formattedRateShort}/t)`;
+            const commissionSubtitle = isPctModel
+              ? (isBranchScope ? `s/ Lucro (${branchName || 'Filial'})` : 's/ Lucro (Matriz)')
+              : `R$ ${formattedRateFull} / t efetivada`;
+
             return {
                 id: shipperId,
                 name: shipperUser?.name || `Usuário (${shipperId})`,
                 profile: shipperUser?.profile,
                 total: shipperShipments.length,
                 commissionLabel,
+                commissionTitle,
+                commissionSubtitle,
                 ...stats,
             };
         }).filter(stat => {
@@ -823,7 +839,7 @@ const ShipperReport: React.FC<ShipperReportProps> = ({ shipments, cargos, client
                                 <span className="text-xl sm:text-2xl font-black text-emerald-400 block tracking-tight">
                                     {formatCurrency(overallTotals.commission)}
                                 </span>
-                                <span className="text-[10px] text-slate-400 block mt-0.5">R$ 2,00 / ton efetivada</span>
+                                <span className="text-[10px] text-slate-400 block mt-0.5">Conforme regra do embarcador</span>
                             </div>
                         ) : (
                             <div className="pt-2 sm:pt-0 sm:px-3">
@@ -974,9 +990,9 @@ const ShipperReport: React.FC<ShipperReportProps> = ({ shipments, cargos, client
                                 {/* 7. COMISSÃO (SE VISÍVEL) */}
                                 {canViewCommission && (
                                     <MetricCard 
-                                        title="Comissão (R$ 2/t)" 
+                                        title={stats.commissionTitle || 'Comissão'} 
                                         value={formatCurrency(stats.commission)} 
-                                        subtitle="R$ 2,00 / t efetivada" 
+                                        subtitle={stats.commissionSubtitle} 
                                         variant="emerald" 
                                         icon={<DollarSign className="w-4 h-4" />} 
                                     />

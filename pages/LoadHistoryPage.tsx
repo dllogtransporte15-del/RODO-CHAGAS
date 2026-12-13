@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import Header from '../components/Header';
 import LoadTable from '../components/LoadTable';
-import LoadHistoryFilter, { type LoadFilters } from '../components/LoadHistoryFilter';
+import { type LoadFilters } from '../components/LoadHistoryFilter';
 import HistoryModal from '../components/HistoryModal';
 import CargoDetailsModal from '../components/CargoDetailsModal';
 import type { Cargo, Client, Product, User, Shipment } from '../types';
@@ -76,13 +76,6 @@ const LoadHistoryPage: React.FC<LoadHistoryPageProps> = ({
     <>
       <Header title="Histórico de Cargas" />
       
-      <LoadHistoryFilter
-        clients={clients}
-        products={products}
-        filters={filters}
-        onFilterChange={setFilters}
-      />
-      
       <LoadTable
         loads={filteredLoads}
         clients={clients}
@@ -96,6 +89,8 @@ const LoadHistoryPage: React.FC<LoadHistoryPageProps> = ({
         onShowDetails={handleShowDetails}
         onDelete={onDeleteLoad}
         currentUser={currentUser}
+        historyFilters={filters}
+        onHistoryFiltersChange={setFilters}
       />
 
       {selectedLoadForHistory && (

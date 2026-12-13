@@ -26,6 +26,7 @@ import { autoFormatInput } from '../utils/formatters';
 import { getShipmentRequesterUser } from '../utils/shipperUtils';
 import { isShipmentFixedFreight, getShipmentCompanyTotal } from '../utils/freightPricing';
 import TonnageInput from './TonnageInput';
+import AttachedDocumentsGrid from './AttachedDocumentsGrid';
 
 interface ShipmentDetailsModalProps {
   isOpen: boolean;
@@ -1165,59 +1166,16 @@ const ShipmentDetailsModal: React.FC<ShipmentDetailsModalProps> = ({
 
           {activeTab === 'documents' && (
             <div className="space-y-6">
-              {shipment.documents && Object.keys(shipment.documents).length > 0 ? (
-                <div className="space-y-4">
-                  <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider">Arquivos do Embarque</h3>
-                  {Object.entries(shipment.documents).map(([category, urls]) => (
-                    <div key={category}>
-                      <p className="text-[10px] font-bold text-gray-400 dark:text-gray-500 uppercase mb-1.5">{category}</p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {urls.map((url, idx) => {
-                          const targetUrl = getShipmentAttachmentUrl(url);
-                          const urlParts = url.split('/');
-                          const rawFileName = decodeURIComponent(urlParts[urlParts.length - 1]);
-                          const fileName = rawFileName.includes('_') ? rawFileName.split('_').slice(2).join('_') : `Anexo ${idx + 1}`;
-
-                          return (
-                            <div key={idx} className="flex items-center gap-1.5 group">
-                              <a
-                                href={targetUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="flex-1 flex items-center p-2.5 bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-100 dark:border-indigo-800/50 rounded-lg text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/40 transition-colors"
-                                title="Clique para visualizar o arquivo em nova janela"
-                              >
-                                <FileTextIcon size={14} className="mr-2 flex-shrink-0" />
-                                <span className="truncate">{fileName}</span>
-                              </a>
-                              {onDeleteAttachment &&
-                                (currentUser?.profile === UserProfile.Admin ||
-                                  currentUser?.profile === UserProfile.Diretor ||
-                                  currentUser?.profile === UserProfile.Supervisor) && (
-                                  <button
-                                    onClick={() => {
-                                      if (confirm(`Tem certeza que deseja excluir o anexo "${fileName}"?`)) {
-                                        onDeleteAttachment(shipment.id, url);
-                                      }
-                                    }}
-                                    className="p-2 text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/30 rounded-lg transition-colors"
-                                    title="Excluir Anexo"
-                                  >
-                                    <Trash2 size={16} />
-                                  </button>
-                                )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="text-center py-8 text-sm text-gray-400 dark:text-gray-500 border border-dashed border-gray-200 dark:border-gray-700 rounded-xl">
-                  Nenhum documento anexado a este embarque.
-                </div>
-              )}
+              <AttachedDocumentsGrid
+                documentsEntries={Object.entries(shipment.documents || {})}
+                shipmentId={shipment.id}
+                onDeleteAttachment={onDeleteAttachment}
+                canDelete={
+                  currentUser?.profile === UserProfile.Admin ||
+                  currentUser?.profile === UserProfile.Diretor ||
+                  currentUser?.profile === UserProfile.Supervisor
+                }
+              />
 
               {onAddAttachments && (
                 <div className="pt-4 border-t dark:border-gray-700">

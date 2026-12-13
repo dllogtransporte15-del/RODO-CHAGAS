@@ -8,6 +8,7 @@ import { PlusIcon } from './icons/PlusIcon';
 import { HistoryIcon } from './icons/HistoryIcon';
 import { Search, Filter, X, ChevronLeft, ChevronRight, ArrowUpDown, MapPin, Calendar } from 'lucide-react';
 import MultiSelectDropdown from './MultiSelectDropdown';
+import type { LoadFilters } from './LoadHistoryFilter';
 import { StayRecord } from '../utils/toolStorage';
 import type { Ticket } from '../types';
 import { TicketStatus } from '../types';
@@ -39,9 +40,11 @@ interface LoadTableProps {
   stays?: StayRecord[];
   tickets?: Ticket[];
   onFilteredLoadsChange?: (loads: Cargo[]) => void;
+  historyFilters?: LoadFilters;
+  onHistoryFiltersChange?: (filters: LoadFilters) => void;
 }
 
-const LoadTable: React.FC<LoadTableProps> = ({ loads, clients, products, shipments, dailyBalanceDate, onDailyBalanceDateChange, onCreateShipment, onSuspend, onReactivate, onFinalize, onEdit, onClose, onShowHistory, onShowDetails, onEditSchedule, onShowShipments, onRecommendDrivers, onDelete, onRequestLoadOrder, currentUser, users = [], stays = [], tickets = [], onFilteredLoadsChange }) => {
+const LoadTable: React.FC<LoadTableProps> = ({ loads, clients, products, shipments, dailyBalanceDate, onDailyBalanceDateChange, onCreateShipment, onSuspend, onReactivate, onFinalize, onEdit, onClose, onShowHistory, onShowDetails, onEditSchedule, onShowShipments, onRecommendDrivers, onDelete, onRequestLoadOrder, currentUser, users = [], stays = [], tickets = [], onFilteredLoadsChange, historyFilters, onHistoryFiltersChange }) => {
   const [openActionMenu, setOpenActionMenu] = useState<string | null>(null);
   const [expandedCardId, setExpandedCardId] = useState<string | null>(null);
   const [quickStatusFilter, setQuickStatusFilter] = useState<'all' | 'L' | 'F' | 'V' | 'SP' | 'S'>('all');
@@ -222,7 +225,18 @@ const LoadTable: React.FC<LoadTableProps> = ({ loads, clients, products, shipmen
     );
   }, [currentUser, shipments]);
 
-  const activeFiltersCount = (filterId.length > 0 ? 1 : 0) + (filterClient.length > 0 ? 1 : 0) + (filterProduct.length > 0 ? 1 : 0) + (filterOrigin.length > 0 ? 1 : 0) + (filterDest.length > 0 ? 1 : 0) + (filterScheduleType.length > 0 ? 1 : 0);
+  const historyFiltersCount = historyFilters
+    ? (historyFilters.startDate ? 1 : 0) +
+      (historyFilters.endDate ? 1 : 0) +
+      (historyFilters.origin ? 1 : 0) +
+      (historyFilters.destination ? 1 : 0) +
+      (historyFilters.recipientClient ? 1 : 0) +
+      (historyFilters.clientId ? 1 : 0) +
+      (historyFilters.productId ? 1 : 0) +
+      (historyFilters.status ? 1 : 0)
+    : 0;
+
+  const activeFiltersCount = (filterId.length > 0 ? 1 : 0) + (filterClient.length > 0 ? 1 : 0) + (filterProduct.length > 0 ? 1 : 0) + (filterOrigin.length > 0 ? 1 : 0) + (filterDest.length > 0 ? 1 : 0) + (filterScheduleType.length > 0 ? 1 : 0) + historyFiltersCount;
 
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 50;
@@ -246,6 +260,18 @@ const LoadTable: React.FC<LoadTableProps> = ({ loads, clients, products, shipmen
       setSearchTerm('');
       setSortKey('default');
       setSortDir('asc');
+      if (onHistoryFiltersChange) {
+        onHistoryFiltersChange({
+          startDate: '',
+          endDate: '',
+          origin: '',
+          destination: '',
+          recipientClient: '',
+          clientId: '',
+          productId: '',
+          status: '',
+        });
+      }
   };
   
   const formatCurrency = (value: number) => {
@@ -318,6 +344,27 @@ const LoadTable: React.FC<LoadTableProps> = ({ loads, clients, products, shipmen
               </div>
             )}
 
+            {historyFilters && onHistoryFiltersChange && (
+              <div className="flex flex-wrap items-center gap-1.5 bg-slate-50 dark:bg-slate-900/60 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700/80">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">De:</span>
+                <input
+                  type="date"
+                  value={historyFilters.startDate}
+                  onChange={(e) => onHistoryFiltersChange({ ...historyFilters, startDate: e.target.value })}
+                  className="bg-transparent text-xs font-medium text-slate-800 dark:text-slate-100 outline-none"
+                  title="Data Início"
+                />
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 pl-1">Até:</span>
+                <input
+                  type="date"
+                  value={historyFilters.endDate}
+                  onChange={(e) => onHistoryFiltersChange({ ...historyFilters, endDate: e.target.value })}
+                  className="bg-transparent text-xs font-medium text-slate-800 dark:text-slate-100 outline-none"
+                  title="Data Fim"
+                />
+              </div>
+            )}
+
             <button
               type="button"
               onClick={() => setShowFilters(!showFilters)}
@@ -330,6 +377,17 @@ const LoadTable: React.FC<LoadTableProps> = ({ loads, clients, products, shipmen
               <Filter className="w-4 h-4" />
               <span>Filtros Avançados {activeFiltersCount > 0 && `(${activeFiltersCount})`}</span>
             </button>
+            {historyFilters && activeFiltersCount > 0 && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-semibold text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20 transition-colors"
+                title="Limpar todos os filtros"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span className="hidden xl:inline">Limpar</span>
+              </button>
+            )}
           </div>
 
           {/* Right: Daily Balance Date Navigator & Count */}
@@ -434,6 +492,33 @@ const LoadTable: React.FC<LoadTableProps> = ({ loads, clients, products, shipmen
                     <MultiSelectDropdown label="Cidade de Destino" options={destOptions} selectedValues={filterDest} onChange={setFilterDest} placeholder="Todos os Destinos..." />
                     {!isMotorista && (
                       <MultiSelectDropdown label="Tipo de Programação" options={scheduleTypeOptions} selectedValues={filterScheduleType} onChange={setFilterScheduleType} placeholder="Todos os Tipos..." />
+                    )}
+                    {historyFilters && onHistoryFiltersChange && (
+                      <>
+                        <div>
+                          <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">Cliente Destinatário</label>
+                          <input
+                            type="text"
+                            value={historyFilters.recipientClient}
+                            onChange={(e) => onHistoryFiltersChange({ ...historyFilters, recipientClient: e.target.value })}
+                            placeholder="Filtrar por destinatário..."
+                            className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-200 outline-none focus:ring-2 focus:ring-blue-500/30"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">Status da Carga</label>
+                          <select
+                            value={historyFilters.status}
+                            onChange={(e) => onHistoryFiltersChange({ ...historyFilters, status: e.target.value })}
+                            className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-200 outline-none focus:ring-2 focus:ring-blue-500/30"
+                          >
+                            <option value="">Todos</option>
+                            {Object.values(CargoStatus).map((s) => (
+                              <option key={s} value={s}>{s}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </>
                     )}
                 </div>
                 {/* Ordenação */}

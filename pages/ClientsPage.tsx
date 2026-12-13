@@ -21,10 +21,14 @@ const ClientsPage: React.FC<ClientsPageProps> = ({ clients, setClients, onSaveCl
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [clientToEdit, setClientToEdit] = useState<Client | null>(null);
   const [filters, setFilters] = useState<ClientFilters>({
+    search: '',
     nomeFantasia: '',
     cnpj: '',
     cityState: '',
     contact: '',
+    paymentMethod: '',
+    requiresExternalOrder: '',
+    requiresScheduling: '',
   });
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -34,20 +38,38 @@ const ClientsPage: React.FC<ClientsPageProps> = ({ clients, setClients, onSaveCl
 
   const filteredClients = useMemo(() => {
     return clients.filter(client => {
-      const nomeFantasiaMatch = !filters.nomeFantasia || client.nomeFantasia.toLowerCase().includes(filters.nomeFantasia.toLowerCase());
+      const q = filters.search.trim().toLowerCase();
+      const searchMatch = !q ||
+        client.nomeFantasia.toLowerCase().includes(q) ||
+        (client.razaoSocial && client.razaoSocial.toLowerCase().includes(q)) ||
+        client.cnpj.toLowerCase().includes(q) ||
+        client.city.toLowerCase().includes(q) ||
+        client.state.toLowerCase().includes(q) ||
+        client.phone.toLowerCase().includes(q) ||
+        client.email.toLowerCase().includes(q);
+
+      const nomeFantasiaMatch = !filters.nomeFantasia ||
+        client.nomeFantasia.toLowerCase().includes(filters.nomeFantasia.toLowerCase()) ||
+        (client.razaoSocial && client.razaoSocial.toLowerCase().includes(filters.nomeFantasia.toLowerCase()));
       const cnpjMatch = !filters.cnpj || client.cnpj.includes(filters.cnpj);
-      
+
       const cityStateLower = filters.cityState.toLowerCase();
-      const cityStateMatch = !filters.cityState || 
-        client.city.toLowerCase().includes(cityStateLower) || 
+      const cityStateMatch = !filters.cityState ||
+        client.city.toLowerCase().includes(cityStateLower) ||
         client.state.toLowerCase().includes(cityStateLower);
-        
+
       const contactLower = filters.contact.toLowerCase();
-      const contactMatch = !filters.contact || 
-        client.phone.toLowerCase().includes(contactLower) || 
+      const contactMatch = !filters.contact ||
+        client.phone.toLowerCase().includes(contactLower) ||
         client.email.toLowerCase().includes(contactLower);
 
-      return nomeFantasiaMatch && cnpjMatch && cityStateMatch && contactMatch;
+      const paymentMatch = !filters.paymentMethod || client.paymentMethod === filters.paymentMethod;
+      const orderMatch = !filters.requiresExternalOrder ||
+        (filters.requiresExternalOrder === 'yes' ? client.requiresExternalOrder : !client.requiresExternalOrder);
+      const schedMatch = !filters.requiresScheduling ||
+        (filters.requiresScheduling === 'yes' ? client.requiresScheduling : !client.requiresScheduling);
+
+      return searchMatch && nomeFantasiaMatch && cnpjMatch && cityStateMatch && contactMatch && paymentMatch && orderMatch && schedMatch;
     });
   }, [clients, filters]);
 
@@ -198,7 +220,9 @@ const ClientsPage: React.FC<ClientsPageProps> = ({ clients, setClients, onSaveCl
 
       <ClientFilter 
         filters={filters} 
-        onFilterChange={setFilters} 
+        onFilterChange={setFilters}
+        totalCount={clients.length}
+        filteredCount={filteredClients.length}
       />
 
       <ClientTable 

@@ -5,9 +5,9 @@ import { fetchRouteGeometry, getRouteSuggestions, RouteSuggestion } from '../ser
 import { formatWeightPtBr } from '../utils';
 import { useToast } from '../hooks/useToast';
 import { X } from 'lucide-react';
-import { getShipmentAttachmentUrl } from '../lib/db';
 import AdvanceDocumentAuditPanel from './AdvanceDocumentAuditPanel';
 import TonnageInput from './TonnageInput';
+import AttachedDocumentsGrid from './AttachedDocumentsGrid';
 
 interface AttachmentModalProps {
   isOpen: boolean;
@@ -30,6 +30,7 @@ interface AttachmentModalProps {
   currentUser: User;
   cargo?: Cargo;
   canSave?: boolean;
+  onDeleteAttachment?: (shipmentId: string, url: string) => void;
 }
 
 declare const L: any;
@@ -67,7 +68,7 @@ const FileInput: React.FC<{ label: string; onFileChange: (files: FileList | null
 };
 
 
-const AttachmentModal: React.FC<AttachmentModalProps> = ({ isOpen, onClose, onSave, shipment, documentName, currentUser, cargo, canSave = true }) => {
+const AttachmentModal: React.FC<AttachmentModalProps> = ({ isOpen, onClose, onSave, shipment, documentName, currentUser, cargo, canSave = true, onDeleteAttachment }) => {
   const [singleFiles, setSingleFiles] = useState<File[]>([]);
   const [multiFiles, setMultiFiles] = useState<{ [key: string]: File[] }>({});
   const [bankDetails, setBankDetails] = useState('');
@@ -363,57 +364,10 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({ isOpen, onClose, onSa
     : Object.entries(shipment.documents || {});
 
   const requiresBankDetails = shipment.status === ShipmentStatus.AguardandoNota && !shipment.bankDetails;
-  const creationDocuments = documentsToShow.filter(([docType]) => docType === 'Arquivos Iniciais');
-  const statusDocuments = documentsToShow.filter(([docType]) => docType !== 'Arquivos Iniciais');
-
-  const renderDocumentList = (docs: [string, any][]) => (
-    <ul className="space-y-4">
-      {docs.map(([docType, files]) => (
-        <li key={docType}>
-          <p className="font-medium text-sm text-gray-800 dark:text-gray-200">{docType}:</p>
-          <ul className="list-disc pl-5 text-sm text-gray-600 dark:text-gray-400">
-            {Array.isArray(files) && files.map((file, index) => {
-              const isUrl = typeof file === 'string' && file.startsWith('http');
-              const rawFileName = typeof file === 'string'
-                ? (file.includes('?name=') ? decodeURIComponent(file.split('?name=')[1]) : (file.split('_').pop() || file))
-                : 'Acessar Anexo';
-
-              if (isUrl) {
-                const targetUrl = getShipmentAttachmentUrl(file);
-                return (
-                <li key={index}>
-                  <a 
-                    href={targetUrl} 
-                    target="_blank" 
-                    rel="noopener noreferrer" 
-                    className="text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
-                    title="Clique para visualizar o arquivo em nova janela"
-                  >
-                    <span>{rawFileName}</span>
-                    <ExternalLinkIcon className="w-3 h-3 text-blue-500" />
-                  </a>
-                </li>
-                );
-              } else {
-                return (
-                <li key={index}>
-                  <button
-                    type="button"
-                    onClick={() => alert(`O anexo "${rawFileName}" é uma referência antiga/mock e não possui arquivo físico salvo no servidor.`)}
-                    className="text-amber-600 dark:text-amber-400 hover:underline inline-flex items-center gap-1 text-left"
-                    title="Arquivo não armazenado no servidor"
-                  >
-                    <span>{rawFileName} <span className="text-xs opacity-75">(não no servidor)</span></span>
-                  </button>
-                </li>
-                );
-              }
-            })}
-          </ul>
-        </li>
-      ))}
-    </ul>
-  );
+  const canDeleteAttachment =
+    currentUser?.profile === UserProfile.Admin ||
+    currentUser?.profile === UserProfile.Diretor ||
+    currentUser?.profile === UserProfile.Supervisor;
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 z-50 flex justify-center items-center p-4">
@@ -429,18 +383,13 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({ isOpen, onClose, onSa
         <p className="mb-6 text-sm text-gray-500">Embarque: {shipment.id}</p>
         
         {documentsToShow.length > 0 && (
-          <div className="mb-6 border rounded-md dark:border-gray-600 overflow-hidden">
-            <div className="bg-gray-100 dark:bg-gray-700 px-4 py-3 border-b dark:border-gray-600 font-semibold">Documentos Anexados</div>
-            <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x dark:divide-gray-600">
-                <div className="p-4">
-                    <h4 className="font-semibold text-gray-600 dark:text-gray-300 mb-2 border-b">Troca de Status</h4>
-                    {statusDocuments.length > 0 ? renderDocumentList(statusDocuments) : <p className="text-sm italic">Nenhum.</p>}
-                </div>
-                <div className="p-4 bg-gray-50 dark:bg-gray-900/50">
-                    <h4 className="font-semibold text-gray-600 dark:text-gray-300 mb-2 border-b">Cadastro Inicial</h4>
-                    {creationDocuments.length > 0 ? renderDocumentList(creationDocuments) : <p className="text-sm italic">Nenhum.</p>}
-                </div>
-            </div>
+          <div className="mb-6">
+            <AttachedDocumentsGrid
+              documentsEntries={documentsToShow as [string, string[]][]}
+              shipmentId={shipment.id}
+              onDeleteAttachment={onDeleteAttachment}
+              canDelete={canDeleteAttachment}
+            />
           </div>
         )}
 

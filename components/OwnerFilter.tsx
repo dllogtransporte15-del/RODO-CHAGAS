@@ -1,96 +1,115 @@
-
 import React from 'react';
 import { OwnerType } from '../types';
+import UnifiedFilterBar, { filterInputClass, filterLabelClass } from './UnifiedFilterBar';
 
 export interface OwnerFilters {
+  search: string;
   name: string;
   cpfCnpj: string;
   phone: string;
   type: string;
+  bankDetails: string;
 }
 
 interface OwnerFilterProps {
   filters: OwnerFilters;
   onFilterChange: (filters: OwnerFilters) => void;
+  totalCount?: number;
+  filteredCount?: number;
 }
 
-const OwnerFilter: React.FC<OwnerFilterProps> = ({ filters, onFilterChange }) => {
+const emptyFilters: OwnerFilters = {
+  search: '',
+  name: '',
+  cpfCnpj: '',
+  phone: '',
+  type: '',
+  bankDetails: '',
+};
+
+const OwnerFilter: React.FC<OwnerFilterProps> = ({ filters, onFilterChange, totalCount, filteredCount }) => {
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
     onFilterChange({ ...filters, [name]: value });
   };
 
-  const clearFilters = () => {
-    onFilterChange({
-      name: '',
-      cpfCnpj: '',
-      phone: '',
-      type: '',
-    });
-  };
+  const activeFiltersCount =
+    (filters.name ? 1 : 0) +
+    (filters.cpfCnpj ? 1 : 0) +
+    (filters.phone ? 1 : 0) +
+    (filters.type ? 1 : 0) +
+    (filters.bankDetails ? 1 : 0);
 
   return (
-    <div className="bg-white dark:bg-gray-800 p-4 rounded-lg shadow-md mb-6 border dark:border-gray-700">
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Text Filters */}
-        <div>
-          <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Proprietário (Nome)</label>
-          <input 
-            type="text" 
-            name="name" 
-            value={filters.name} 
-            onChange={handleInputChange} 
-            placeholder="Filtrar por nome..." 
-            className="mt-1 p-2 w-full border rounded-md dark:bg-gray-700 dark:border-gray-600 dark:text-white" 
-          />
-        </div>
-        <div>
-          <label className="text-sm font-medium text-gray-700 dark:text-gray-300">CPF/CNPJ</label>
-          <input 
-            type="text" 
-            name="cpfCnpj" 
-            value={filters.cpfCnpj} 
-            onChange={handleInputChange} 
-            placeholder="Filtrar por CPF ou CNPJ..." 
-            className="mt-1 p-2 w-full border rounded-md dark:bg-gray-700 dark:border-gray-600 dark:text-white" 
-          />
-        </div>
-        <div>
-          <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Telefone</label>
-          <input 
-            type="text" 
-            name="phone" 
-            value={filters.phone} 
-            onChange={handleInputChange} 
-            placeholder="Filtrar por telefone..." 
-            className="mt-1 p-2 w-full border rounded-md dark:bg-gray-700 dark:border-gray-600 dark:text-white" 
-          />
-        </div>
-
-        {/* Select Filters */}
-        <div>
-          <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Tipo</label>
-          <select 
-            name="type" 
-            value={filters.type} 
-            onChange={handleInputChange} 
-            className="mt-1 p-2 w-full border rounded-md dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          >
-            <option value="">Todos</option>
-            {Object.values(OwnerType).map(t => <option key={t} value={t}>{t}</option>)}
-          </select>
-        </div>
-
-        <div className="flex items-end lg:col-start-4">
-            <button 
-              onClick={clearFilters} 
-              className="w-full py-2 px-4 bg-gray-200 text-gray-800 rounded-lg hover:bg-gray-300 dark:bg-gray-600 dark:text-gray-200 dark:hover:bg-gray-500 transition-colors"
-            >
-                Limpar Filtros
-            </button>
-        </div>
+    <UnifiedFilterBar
+      searchTerm={filters.search}
+      onSearchChange={(val) => onFilterChange({ ...filters, search: val })}
+      searchPlaceholder="Buscar por nome, CPF/CNPJ, telefone ou dados bancários..."
+      activeFiltersCount={activeFiltersCount}
+      onClearFilters={() => onFilterChange(emptyFilters)}
+      totalCount={totalCount}
+      filteredCount={filteredCount}
+      countLabel="proprietários"
+    >
+      <div>
+        <label className={filterLabelClass}>Proprietário (Nome)</label>
+        <input
+          type="text"
+          name="name"
+          value={filters.name}
+          onChange={handleInputChange}
+          placeholder="Filtrar por nome..."
+          className={filterInputClass}
+        />
       </div>
-    </div>
+      <div>
+        <label className={filterLabelClass}>CPF / CNPJ</label>
+        <input
+          type="text"
+          name="cpfCnpj"
+          value={filters.cpfCnpj}
+          onChange={handleInputChange}
+          placeholder="Filtrar por CPF ou CNPJ..."
+          className={filterInputClass}
+        />
+      </div>
+      <div>
+        <label className={filterLabelClass}>Telefone</label>
+        <input
+          type="text"
+          name="phone"
+          value={filters.phone}
+          onChange={handleInputChange}
+          placeholder="Filtrar por telefone..."
+          className={filterInputClass}
+        />
+      </div>
+      <div>
+        <label className={filterLabelClass}>Tipo</label>
+        <select
+          name="type"
+          value={filters.type}
+          onChange={handleInputChange}
+          className={filterInputClass}
+        >
+          <option value="">Todos</option>
+          {Object.values(OwnerType).map((type) => (
+            <option key={type} value={type}>{type}</option>
+          ))}
+        </select>
+      </div>
+      <div className="col-span-2">
+        <label className={filterLabelClass}>Dados Bancários / PIX</label>
+        <input
+          type="text"
+          name="bankDetails"
+          value={filters.bankDetails}
+          onChange={handleInputChange}
+          placeholder="Filtrar por banco, agência, conta ou chave PIX..."
+          className={filterInputClass}
+        />
+      </div>
+    </UnifiedFilterBar>
   );
 };
 

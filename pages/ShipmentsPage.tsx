@@ -355,6 +355,7 @@ const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
           documentName={REQUIRED_DOCUMENT_MAP[selectedShipment.status] || 'Documento'}
           currentUser={currentUser}
           canSave={canUserAdvanceStatus(selectedShipment).allowed}
+          onDeleteAttachment={onDeleteAttachment}
         />
       )}
       {selectedShipment && (

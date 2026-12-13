@@ -38,11 +38,13 @@ const VehiclesPage: React.FC<VehiclesPageProps> = ({
   const [selectedVehicleForHistory, setSelectedVehicleForHistory] = useState<Vehicle | null>(null);
   
   const [filters, setFilters] = useState<VehicleFilters>({
+    search: '',
     plate: '',
     setType: '',
     bodyType: '',
     classification: '',
     ownerId: '',
+    hasDriver: '',
   });
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -52,15 +54,24 @@ const VehiclesPage: React.FC<VehiclesPageProps> = ({
 
   const filteredVehicles = useMemo(() => {
     return vehicles.filter(vehicle => {
+      const ownerName = owners.find(o => o.id === vehicle.ownerId)?.name || '';
+      const q = filters.search.trim().toLowerCase();
+      const searchMatch = !q ||
+        vehicle.plate.toLowerCase().includes(q) ||
+        vehicle.setType.toLowerCase().includes(q) ||
+        vehicle.bodyType.toLowerCase().includes(q) ||
+        ownerName.toLowerCase().includes(q);
+
       const plateMatch = !filters.plate || vehicle.plate.toLowerCase().includes(filters.plate.toLowerCase());
       const setTypeMatch = !filters.setType || vehicle.setType === filters.setType;
       const bodyTypeMatch = !filters.bodyType || vehicle.bodyType === filters.bodyType;
       const classificationMatch = !filters.classification || vehicle.classification === filters.classification;
       const ownerMatch = !filters.ownerId || vehicle.ownerId === filters.ownerId;
+      const driverMatch = !filters.hasDriver || (filters.hasDriver === 'yes' ? !!vehicle.driverId : !vehicle.driverId);
 
-      return plateMatch && setTypeMatch && bodyTypeMatch && classificationMatch && ownerMatch;
+      return searchMatch && plateMatch && setTypeMatch && bodyTypeMatch && classificationMatch && ownerMatch && driverMatch;
     });
-  }, [vehicles, filters]);
+  }, [vehicles, owners, filters]);
 
   const handleOpenModal = () => {
     setVehicleToEdit(null);
@@ -180,7 +191,9 @@ const VehiclesPage: React.FC<VehiclesPageProps> = ({
         <VehicleFilter 
           owners={owners} 
           filters={filters} 
-          onFilterChange={setFilters} 
+          onFilterChange={setFilters}
+          totalCount={vehicles.length}
+          filteredCount={filteredVehicles.length}
         />
 
         <VehicleTable 

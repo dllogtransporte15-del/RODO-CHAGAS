@@ -20,6 +20,7 @@ import type { User as AppUser, Shipment, Cargo, Client as AppClient } from '../t
 import { UserProfile, ShipmentStatus } from '../types';
 import EntityAuditModal from '../components/EntityAuditModal';
 import { recordEntityAuditLog, describeObjectDiff } from '../utils/auditLog';
+import UnifiedFilterBar, { filterInputClass, filterLabelClass } from '../components/UnifiedFilterBar';
 
 interface ToolsHistoryPageProps {
   currentUser: AppUser | null;
@@ -70,7 +71,13 @@ export default function ToolsHistoryPage({ currentUser, shipments = [], cargos =
   const [dateStart, setDateStart] = useState('');
   const [dateEnd, setDateEnd] = useState('');
   const [filterClient, setFilterClient] = useState('');
-  const [showFilters, setShowFilters] = useState(false);
+  const [filterOrigin, setFilterOrigin] = useState('');
+  const [filterDestination, setFilterDestination] = useState('');
+  const [filterPlate, setFilterPlate] = useState('');
+  const [filterInvoice, setFilterInvoice] = useState('');
+  const [filterLocation, setFilterLocation] = useState('');
+  const [filterAxes, setFilterAxes] = useState('');
+  const [filterCargoType, setFilterCargoType] = useState('');
 
   const loadData = useCallback(async () => {
     if (!currentUser) return;
@@ -94,15 +101,23 @@ export default function ToolsHistoryPage({ currentUser, shipments = [], cargos =
   }, [loadData]);
 
   const filteredStays = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
     return stays.filter(stay => {
-      const matchesSearch = 
-        stay.driver.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        stay.plate.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        stay.origin.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        stay.destination.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (stay.clientName && stay.clientName.toLowerCase().includes(searchTerm.toLowerCase()));
+      const matchesSearch = !q ||
+        stay.id.toLowerCase().includes(q) ||
+        stay.driver.toLowerCase().includes(q) ||
+        stay.plate.toLowerCase().includes(q) ||
+        (stay.invoice && stay.invoice.toLowerCase().includes(q)) ||
+        stay.origin.toLowerCase().includes(q) ||
+        stay.destination.toLowerCase().includes(q) ||
+        (stay.clientName && stay.clientName.toLowerCase().includes(q));
 
       const matchesClient = !filterClient || stay.clientName === filterClient;
+      const matchesOrigin = !filterOrigin || stay.origin.toLowerCase().includes(filterOrigin.toLowerCase());
+      const matchesDest = !filterDestination || stay.destination.toLowerCase().includes(filterDestination.toLowerCase());
+      const matchesPlate = !filterPlate || stay.plate.toLowerCase().includes(filterPlate.toLowerCase());
+      const matchesInvoice = !filterInvoice || (stay.invoice && stay.invoice.toLowerCase().includes(filterInvoice.toLowerCase()));
+      const matchesLocation = !filterLocation || stay.location === filterLocation;
 
       let matchesDate = true;
       if (dateStart || dateEnd) {
@@ -112,18 +127,25 @@ export default function ToolsHistoryPage({ currentUser, shipments = [], cargos =
         matchesDate = isWithinInterval(stayDate, { start, end });
       }
 
-      return matchesSearch && matchesClient && matchesDate;
+      return matchesSearch && matchesClient && matchesOrigin && matchesDest && matchesPlate && matchesInvoice && matchesLocation && matchesDate;
     });
-  }, [stays, searchTerm, filterClient, dateStart, dateEnd]);
+  }, [stays, searchTerm, filterClient, filterOrigin, filterDestination, filterPlate, filterInvoice, filterLocation, dateStart, dateEnd]);
 
   const filteredQuotes = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
     return quotes.filter(quote => {
-      const matchesSearch = 
-        quote.origin.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        quote.destination.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (quote.clientName && quote.clientName.toLowerCase().includes(searchTerm.toLowerCase()));
+      const matchesSearch = !q ||
+        quote.id.toLowerCase().includes(q) ||
+        quote.origin.toLowerCase().includes(q) ||
+        quote.destination.toLowerCase().includes(q) ||
+        (quote.cargoType && quote.cargoType.toLowerCase().includes(q)) ||
+        (quote.clientName && quote.clientName.toLowerCase().includes(q));
 
       const matchesClient = !filterClient || quote.clientName === filterClient;
+      const matchesOrigin = !filterOrigin || quote.origin.toLowerCase().includes(filterOrigin.toLowerCase());
+      const matchesDest = !filterDestination || quote.destination.toLowerCase().includes(filterDestination.toLowerCase());
+      const matchesAxes = !filterAxes || String(quote.axes) === filterAxes;
+      const matchesCargo = !filterCargoType || (quote.cargoType && quote.cargoType.toLowerCase().includes(filterCargoType.toLowerCase()));
 
       let matchesDate = true;
       if (dateStart || dateEnd) {
@@ -133,9 +155,33 @@ export default function ToolsHistoryPage({ currentUser, shipments = [], cargos =
         matchesDate = isWithinInterval(quoteDate, { start, end });
       }
 
-      return matchesSearch && matchesClient && matchesDate;
+      return matchesSearch && matchesClient && matchesOrigin && matchesDest && matchesAxes && matchesCargo && matchesDate;
     });
-  }, [quotes, searchTerm, filterClient, dateStart, dateEnd]);
+  }, [quotes, searchTerm, filterClient, filterOrigin, filterDestination, filterAxes, filterCargoType, dateStart, dateEnd]);
+
+  const activeToolsFiltersCount =
+    (dateStart ? 1 : 0) +
+    (dateEnd ? 1 : 0) +
+    (filterClient ? 1 : 0) +
+    (filterOrigin ? 1 : 0) +
+    (filterDestination ? 1 : 0) +
+    (activeView === 'estadias'
+      ? (filterPlate ? 1 : 0) + (filterInvoice ? 1 : 0) + (filterLocation ? 1 : 0)
+      : (filterAxes ? 1 : 0) + (filterCargoType ? 1 : 0));
+
+  const clearToolsFilters = () => {
+    setSearchTerm('');
+    setDateStart('');
+    setDateEnd('');
+    setFilterClient('');
+    setFilterOrigin('');
+    setFilterDestination('');
+    setFilterPlate('');
+    setFilterInvoice('');
+    setFilterLocation('');
+    setFilterAxes('');
+    setFilterCargoType('');
+  };
 
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
@@ -519,52 +565,150 @@ export default function ToolsHistoryPage({ currentUser, shipments = [], cargos =
     <>
       <Header title="Histórico Operacional" />
       <div className="space-y-6 font-sans">
-        {/* Barra de Ferramentas */}
-        <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-sm border border-slate-200 dark:border-gray-700 p-6">
-          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-6">
-            <div className="flex bg-slate-100 dark:bg-gray-900 p-1 rounded-xl w-fit shrink-0">
-              <button onClick={() => { setActiveView('estadias'); setExpandedId(null); }} className={`px-6 py-2.5 rounded-lg text-sm font-bold transition-all ${activeView === 'estadias' ? 'bg-white dark:bg-gray-700 text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>Estadias</button>
-              <button onClick={() => { setActiveView('cotacoes'); setExpandedId(null); }} className={`px-6 py-2.5 rounded-lg text-sm font-bold transition-all ${activeView === 'cotacoes' ? 'bg-white dark:bg-gray-700 text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>Cotações</button>
+        {/* Barra de Ferramentas Unificada */}
+        <UnifiedFilterBar
+          searchTerm={searchTerm}
+          onSearchChange={setSearchTerm}
+          searchPlaceholder={
+            activeView === 'estadias'
+              ? 'Pesquisar por motorista, placa, NF, cidade, cliente ou ID...'
+              : 'Pesquisar por origem, destino, mercadoria, cliente ou ID...'
+          }
+          activeFiltersCount={activeToolsFiltersCount}
+          onClearFilters={clearToolsFilters}
+          totalCount={activeView === 'estadias' ? stays.length : quotes.length}
+          filteredCount={activeView === 'estadias' ? filteredStays.length : filteredQuotes.length}
+          countLabel={activeView === 'estadias' ? 'estadias' : 'cotações'}
+          leftSlot={
+            <div className="flex bg-slate-100 dark:bg-slate-900 p-0.5 rounded-xl shrink-0 border border-slate-200 dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() => { setActiveView('estadias'); setExpandedId(null); }}
+                className={`px-3.5 py-1 rounded-lg text-xs font-bold transition-all ${activeView === 'estadias' ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-400 shadow-xs' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}
+              >
+                Estadias
+              </button>
+              <button
+                type="button"
+                onClick={() => { setActiveView('cotacoes'); setExpandedId(null); }}
+                className={`px-3.5 py-1 rounded-lg text-xs font-bold transition-all ${activeView === 'cotacoes' ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-400 shadow-xs' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}
+              >
+                Cotações
+              </button>
             </div>
-            
-            <div className="flex flex-col md:flex-row items-center gap-4 flex-1">
-              <div className="relative flex-1 w-full">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                <input type="text" placeholder="Pesquise por motorista, placa, cidade ou cliente..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-gray-600 rounded-xl text-sm outline-none focus:ring-2 focus:ring-indigo-500 transition-all font-medium" />
-              </div>
-
-              <div className="flex items-center gap-2 w-full md:w-auto">
-                <button onClick={() => setShowFilters(!showFilters)} className={`flex items-center px-4 py-2.5 rounded-xl text-sm font-bold border transition-all ${showFilters ? 'bg-indigo-50 text-indigo-600 border-indigo-200 shadow-sm' : 'bg-white dark:bg-gray-800 text-slate-600 dark:text-gray-300 border-slate-200 dark:border-gray-600'}`}>
-                  <Filter className="w-4 h-4 mr-2" /> {showFilters ? 'Esconder Filtros' : 'Filtros Avançados'}
-                </button>
-                <button onClick={exportToPDF} className="flex items-center px-4 py-2.5 bg-slate-900 text-white rounded-xl text-sm font-bold hover:bg-slate-800 transition-all shadow-md">
-                  <Download className="w-4 h-4 mr-2" /> PDF
-                </button>
-              </div>
+          }
+          inlineControls={
+            <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-900/60 px-2.5 h-8 rounded-xl border border-slate-200 dark:border-slate-700">
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">De:</span>
+              <input
+                type="date"
+                value={dateStart}
+                onChange={(e) => setDateStart(e.target.value)}
+                className="bg-transparent text-xs font-medium text-slate-800 dark:text-slate-100 outline-none"
+                title="Data Início"
+              />
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 pl-1">Até:</span>
+              <input
+                type="date"
+                value={dateEnd}
+                onChange={(e) => setDateEnd(e.target.value)}
+                className="bg-transparent text-xs font-medium text-slate-800 dark:text-slate-100 outline-none"
+                title="Data Fim"
+              />
             </div>
+          }
+          rightSlot={
+            <button
+              type="button"
+              onClick={exportToPDF}
+              className="inline-flex items-center h-8 px-3 bg-slate-900 dark:bg-slate-700 text-white rounded-xl text-xs font-bold hover:bg-slate-800 dark:hover:bg-slate-600 transition-all shadow-xs"
+            >
+              <Download className="w-3.5 h-3.5 mr-1.5" /> PDF
+            </button>
+          }
+        >
+          <div>
+            <label className={filterLabelClass}>Cliente</label>
+            <select value={filterClient} onChange={(e) => setFilterClient(e.target.value)} className={filterInputClass}>
+              <option value="">Todos os Clientes</option>
+              {clients.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
+            </select>
           </div>
-
-          {/* Filtros Expandidos */}
-          {showFilters && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-6 pt-6 border-t border-slate-100 dark:border-gray-700 animate-in slide-in-from-top-2 duration-300">
-              <div className="space-y-1.5">
-                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Início</label>
-                <input type="date" value={dateStart} onChange={(e) => setDateStart(e.target.value)} className="w-full px-4 py-2 bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-gray-600 rounded-xl text-sm outline-none" />
+          <div>
+            <label className={filterLabelClass}>Origem</label>
+            <input
+              type="text"
+              value={filterOrigin}
+              onChange={(e) => setFilterOrigin(e.target.value)}
+              placeholder="Filtrar origem..."
+              className={filterInputClass}
+            />
+          </div>
+          <div>
+            <label className={filterLabelClass}>Destino</label>
+            <input
+              type="text"
+              value={filterDestination}
+              onChange={(e) => setFilterDestination(e.target.value)}
+              placeholder="Filtrar destino..."
+              className={filterInputClass}
+            />
+          </div>
+          {activeView === 'estadias' ? (
+            <>
+              <div>
+                <label className={filterLabelClass}>Placa</label>
+                <input
+                  type="text"
+                  value={filterPlate}
+                  onChange={(e) => setFilterPlate(e.target.value)}
+                  placeholder="Filtrar placa..."
+                  className={filterInputClass}
+                />
               </div>
-              <div className="space-y-1.5">
-                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Fim</label>
-                <input type="date" value={dateEnd} onChange={(e) => setDateEnd(e.target.value)} className="w-full px-4 py-2 bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-gray-600 rounded-xl text-sm outline-none" />
+              <div>
+                <label className={filterLabelClass}>Nota Fiscal (NF)</label>
+                <input
+                  type="text"
+                  value={filterInvoice}
+                  onChange={(e) => setFilterInvoice(e.target.value)}
+                  placeholder="Filtrar NF..."
+                  className={filterInputClass}
+                />
               </div>
-              <div className="space-y-1.5">
-                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Cliente</label>
-                <select value={filterClient} onChange={(e) => setFilterClient(e.target.value)} className="w-full px-4 py-2 bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-gray-600 rounded-xl text-sm outline-none">
-                  <option value="">Todos os Clientes</option>
-                  {clients.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
+              <div>
+                <label className={filterLabelClass}>Local da Ocorrência</label>
+                <select value={filterLocation} onChange={(e) => setFilterLocation(e.target.value)} className={filterInputClass}>
+                  <option value="">Todos</option>
+                  <option value="Origem">Origem</option>
+                  <option value="Destino">Destino</option>
                 </select>
               </div>
-            </div>
+            </>
+          ) : (
+            <>
+              <div>
+                <label className={filterLabelClass}>Eixos</label>
+                <select value={filterAxes} onChange={(e) => setFilterAxes(e.target.value)} className={filterInputClass}>
+                  <option value="">Todos</option>
+                  {[4, 5, 6, 7, 9].map(ax => (
+                    <option key={ax} value={String(ax)}>{ax} Eixos</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className={filterLabelClass}>Tipo de Mercadoria</label>
+                <input
+                  type="text"
+                  value={filterCargoType}
+                  onChange={(e) => setFilterCargoType(e.target.value)}
+                  placeholder="Filtrar mercadoria..."
+                  className={filterInputClass}
+                />
+              </div>
+            </>
           )}
-        </div>
+        </UnifiedFilterBar>
 
         {/* Lista de Registros */}
         <div className="grid grid-cols-1 gap-4">

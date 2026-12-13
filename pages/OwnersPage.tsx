@@ -21,10 +21,12 @@ const OwnersPage: React.FC<OwnersPageProps> = ({ owners, setOwners, onSaveOwner,
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [ownerToEdit, setOwnerToEdit] = useState<Owner | null>(null);
   const [filters, setFilters] = useState<OwnerFilters>({
+    search: '',
     name: '',
     cpfCnpj: '',
     phone: '',
     type: '',
+    bankDetails: '',
   });
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -34,12 +36,20 @@ const OwnersPage: React.FC<OwnersPageProps> = ({ owners, setOwners, onSaveOwner,
 
   const filteredOwners = useMemo(() => {
     return owners.filter(owner => {
+      const q = filters.search.trim().toLowerCase();
+      const searchMatch = !q ||
+        owner.name.toLowerCase().includes(q) ||
+        owner.cpfCnpj.toLowerCase().includes(q) ||
+        owner.phone.toLowerCase().includes(q) ||
+        (owner.bankDetails && owner.bankDetails.toLowerCase().includes(q));
+
       const nameMatch = !filters.name || owner.name.toLowerCase().includes(filters.name.toLowerCase());
       const cpfCnpjMatch = !filters.cpfCnpj || owner.cpfCnpj.includes(filters.cpfCnpj);
       const phoneMatch = !filters.phone || owner.phone.includes(filters.phone);
       const typeMatch = !filters.type || owner.type === filters.type;
+      const bankMatch = !filters.bankDetails || (owner.bankDetails && owner.bankDetails.toLowerCase().includes(filters.bankDetails.toLowerCase()));
 
-      return nameMatch && cpfCnpjMatch && phoneMatch && typeMatch;
+      return searchMatch && nameMatch && cpfCnpjMatch && phoneMatch && typeMatch && bankMatch;
     });
   }, [owners, filters]);
 
@@ -175,7 +185,9 @@ const OwnersPage: React.FC<OwnersPageProps> = ({ owners, setOwners, onSaveOwner,
 
       <OwnerFilter 
         filters={filters} 
-        onFilterChange={setFilters} 
+        onFilterChange={setFilters}
+        totalCount={owners.length}
+        filteredCount={filteredOwners.length}
       />
 
       <OwnerTable 
