@@ -110,6 +110,7 @@ const OperationalLoadsPage: React.FC<OperationalLoadsPageProps> = ({
   const [fretebrasButtonText, setFretebrasButtonText] = useState('Prompt Fretebras');
   const [dailyBalanceDate, setDailyBalanceDate] = useState(new Date().toISOString().split('T')[0]);
   const canCreateShipment = can('create', currentUser, 'shipments', profilePermissions);
+  const canCreateLoad = can('create', currentUser, 'loads', profilePermissions);
   const [displayedLoads, setDisplayedLoads] = useState<Cargo[]>([]);
 
   const handleFilteredLoadsChange = useCallback((filteredLoads: Cargo[]) => {
@@ -118,6 +119,7 @@ const OperationalLoadsPage: React.FC<OperationalLoadsPageProps> = ({
 
   const [isLoadFormModalOpen, setIsLoadFormModalOpen] = useState(false);
   const [loadToEdit, setLoadToEdit] = useState<Cargo | null>(null);
+  const [loadToDuplicate, setLoadToDuplicate] = useState<Cargo | null>(null);
   const [initialModalStep, setInitialModalStep] = useState(1);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
   const [selectedLoadForHistory, setSelectedLoadForHistory] = useState<Cargo | null>(null);
@@ -196,6 +198,14 @@ const OperationalLoadsPage: React.FC<OperationalLoadsPageProps> = ({
   const handleCloseLoadFormModal = () => {
     setIsLoadFormModalOpen(false);
     setLoadToEdit(null);
+    setLoadToDuplicate(null);
+  };
+
+  const handleDuplicateLoad = (load: Cargo) => {
+    setLoadToEdit(null);
+    setLoadToDuplicate(load);
+    setInitialModalStep(1);
+    setIsLoadFormModalOpen(true);
   };
 
   const handleShowHistory = (load: Cargo) => {
@@ -418,6 +428,7 @@ const OperationalLoadsPage: React.FC<OperationalLoadsPageProps> = ({
         dailyBalanceDate={dailyBalanceDate}
         onDailyBalanceDateChange={setDailyBalanceDate}
         onCreateShipment={canCreateShipment ? handleOpenNewShipmentModal : undefined} 
+        onDuplicate={canCreateLoad ? handleDuplicateLoad : undefined}
         onShowHistory={handleShowHistory}
         onReactivate={currentUser.profile !== UserProfile.Embarcador ? onReactivateLoad : undefined}
         onSuspend={currentUser.profile !== UserProfile.Embarcador ? onSuspendLoad : undefined}
@@ -450,6 +461,7 @@ const OperationalLoadsPage: React.FC<OperationalLoadsPageProps> = ({
         onClose={handleCloseLoadFormModal}
         onSave={handleSaveAndCloseModal}
         loadToEdit={loadToEdit}
+        loadToDuplicate={loadToDuplicate}
         clients={clients}
         products={products}
         currentUser={currentUser}

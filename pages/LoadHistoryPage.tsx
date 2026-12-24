@@ -1,30 +1,40 @@
 import React, { useState, useMemo } from 'react';
 import Header from '../components/Header';
 import LoadTable from '../components/LoadTable';
+import LoadFormModal from '../components/LoadFormModal';
 import { type LoadFilters } from '../components/LoadHistoryFilter';
 import HistoryModal from '../components/HistoryModal';
 import CargoDetailsModal from '../components/CargoDetailsModal';
-import type { Cargo, Client, Product, User, Shipment } from '../types';
+import type { Cargo, Client, Product, User, Shipment, Branch, ProfilePermissions } from '../types';
 import { UserProfile } from '../types';
+import { can } from '../auth';
 
 interface LoadHistoryPageProps {
   loads: Cargo[];
+  allLoads?: Cargo[];
   clients: Client[];
   products: Product[];
   users: User[];
+  branches?: Branch[];
   currentUser: User;
+  profilePermissions?: ProfilePermissions;
   shipments: Shipment[];
+  onSaveLoad?: (loadData: Cargo | Omit<Cargo, 'id' | 'history' | 'createdAt' | 'createdById'>) => void;
   onDeleteLoad: (cargoId: string) => void;
   onReactivateLoad?: (cargo: Cargo) => void;
 }
 
 const LoadHistoryPage: React.FC<LoadHistoryPageProps> = ({ 
   loads, 
+  allLoads,
   clients, 
   products, 
   users, 
+  branches = [],
   currentUser, 
+  profilePermissions,
   shipments, 
+  onSaveLoad,
   onDeleteLoad, 
   onReactivateLoad 
 }) => {
@@ -43,6 +53,25 @@ const LoadHistoryPage: React.FC<LoadHistoryPageProps> = ({
   const [selectedLoadForHistory, setSelectedLoadForHistory] = useState<Cargo | null>(null);
   const [detailsModalCargo, setDetailsModalCargo] = useState<Cargo | null>(null);
   const [dailyBalanceDate, setDailyBalanceDate] = useState(new Date().toISOString().split('T')[0]);
+  const [isDuplicateModalOpen, setIsDuplicateModalOpen] = useState(false);
+  const [loadToDuplicate, setLoadToDuplicate] = useState<Cargo | null>(null);
+
+  const canCreateLoad = !!onSaveLoad && !!profilePermissions && can('create', currentUser, 'loads', profilePermissions);
+
+  const handleDuplicateLoad = (load: Cargo) => {
+    setLoadToDuplicate(load);
+    setIsDuplicateModalOpen(true);
+  };
+
+  const handleCloseDuplicateModal = () => {
+    setIsDuplicateModalOpen(false);
+    setLoadToDuplicate(null);
+  };
+
+  const handleSaveDuplicatedLoad = (loadData: Cargo | Omit<Cargo, 'id' | 'history' | 'createdAt' | 'createdById'>) => {
+    if (onSaveLoad) onSaveLoad(loadData);
+    handleCloseDuplicateModal();
+  };
 
   const filteredLoads = useMemo(() => {
     return loads.filter(load => {
@@ -85,6 +114,7 @@ const LoadHistoryPage: React.FC<LoadHistoryPageProps> = ({
         dailyBalanceDate={dailyBalanceDate}
         onDailyBalanceDateChange={setDailyBalanceDate}
         onShowHistory={handleShowHistory}
+        onDuplicate={canCreateLoad ? handleDuplicateLoad : undefined}
         onReactivate={currentUser.profile !== UserProfile.Embarcador ? onReactivateLoad : undefined}
         onShowDetails={handleShowDetails}
         onDelete={onDeleteLoad}
@@ -114,6 +144,23 @@ const LoadHistoryPage: React.FC<LoadHistoryPageProps> = ({
             users={users}
           shipments={shipments}
           currentUser={currentUser}
+        />
+      )}
+
+      {onSaveLoad && (
+        <LoadFormModal
+          isOpen={isDuplicateModalOpen}
+          onClose={handleCloseDuplicateModal}
+          onSave={handleSaveDuplicatedLoad}
+          loadToEdit={null}
+          loadToDuplicate={loadToDuplicate}
+          clients={clients}
+          products={products}
+          currentUser={currentUser}
+          users={users}
+          loads={allLoads || loads}
+          branches={branches}
+          initialStep={1}
         />
       )}
     </>

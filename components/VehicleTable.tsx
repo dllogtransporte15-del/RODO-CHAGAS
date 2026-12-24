@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { History, ChevronLeft, ChevronRight, ArrowUpDown } from 'lucide-react';
 import type { Vehicle, Owner } from '../types';
+import { VEHICLE_SET_TYPE_ORDER } from '../utils/formatters';
 import EntityAuditModal from './EntityAuditModal';
 
 interface VehicleTableProps {
@@ -21,7 +22,15 @@ const VehicleTable: React.FC<VehicleTableProps> = ({ vehicles, owners, onEdit, o
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
   const sortedVehicles = useMemo(() => {
+    const orderMap = new Map<string, number>(VEHICLE_SET_TYPE_ORDER.map((v, idx) => [v, idx]));
     return [...vehicles].sort((a, b) => {
+      if (sortKey === 'type') {
+        const idxA = orderMap.has(a.setType) ? orderMap.get(a.setType)! : Number.MAX_SAFE_INTEGER;
+        const idxB = orderMap.has(b.setType) ? orderMap.get(b.setType)! : Number.MAX_SAFE_INTEGER;
+        if (idxA !== idxB) {
+          return sortDir === 'asc' ? idxA - idxB : idxB - idxA;
+        }
+      }
       let valA = '';
       let valB = '';
       if (sortKey === 'plate') { valA = a.plate; valB = b.plate; }

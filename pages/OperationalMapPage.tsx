@@ -2,8 +2,8 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import Header from '../components/Header';
 import NewShipmentModal from '../components/NewShipmentModal';
 import CargoDetailsModal from '../components/CargoDetailsModal';
-import type { Cargo, Shipment, Client, Product, User, Driver, Vehicle, VehicleSetType, VehicleBodyType } from '../types';
-import { CargoStatus, UserProfile, ShipmentStatus } from '../types';
+import type { Cargo, Shipment, Client, Product, User, Driver, Vehicle } from '../types';
+import { CargoStatus, UserProfile, ShipmentStatus, VehicleSetType, VehicleBodyType } from '../types';
 import { CopyIcon } from '../components/icons/CopyIcon';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -1805,15 +1805,12 @@ const OperationalMapPage: React.FC<OperationalMapPageProps> = ({
                         className="w-full p-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs dark:text-white"
                       >
                         <option value="">Todos</option>
-                        <option value="Rodotrem">Rodotrem</option>
-                        <option value="Bitrem 7e">Bitrem 7e</option>
-                        <option value="Bitrem 8e">Bitrem 8e</option>
-                        <option value="LS Trucada">LS Trucada</option>
-                        <option value="LS Simples">LS Simples</option>
-                        <option value="Vanderleia">Vanderleia</option>
-                        <option value="Caminhão Truck">Truck</option>
-                        <option value="Graneleiro">Graneleiro</option>
-                        <option value="Basculante">Basculante</option>
+                        {Object.values(VehicleSetType).map((st) => (
+                          <option key={st} value={st}>{st}</option>
+                        ))}
+                        {Object.values(VehicleBodyType).map((bt) => (
+                          <option key={bt} value={bt}>{bt}</option>
+                        ))}
                       </select>
                     </div>
 

@@ -1,6 +1,6 @@
 import { supabase } from '../supabase';
 import { cleanOrShortenLocationInput } from '../utils/locationUtils';
-import { formatCPF } from '../utils/formatters';
+import { formatCPF, normalizeVehicleSetType, normalizeAllowedVehicleTypes } from '../utils/formatters';
 import { formatId } from '../utils';
 import { UserProfile, FreightPricingType } from '../types';
 import type {
@@ -244,7 +244,7 @@ const fromDriver = (d: Driver | Omit<Driver, 'id'>) => ({
 export const toVehicle = (row: any): Vehicle => ({
   id: row.id,
   plate: row.plate,
-  setType: row.set_type,
+  setType: normalizeVehicleSetType(row.set_type) || row.set_type,
   bodyType: row.body_type,
   classification: row.classification,
   driverId: row.driver_id,
@@ -338,7 +338,7 @@ export const toCargo = (row: any): Cargo => {
     supervisorId: row.supervisor_id || metaExtra.supervisorId || undefined,
     history: rawHistory.filter((h: any) => h.id !== 'meta_dest_obs' && h.id !== 'meta_cargo_extra'),
     loadingDeadline: row.loading_deadline,
-    allowedVehicleTypes: row.allowed_vehicle_types,
+    allowedVehicleTypes: normalizeAllowedVehicleTypes(row.allowed_vehicle_types),
     freightLegs: row.freight_legs,
     freightPricingType: pricingType,
     fixedCompanyFreight: fixedCompany,
@@ -514,7 +514,7 @@ export const toShipment = (row: any): Shipment => {
   netBalanceValue: row.net_balance_value !== null ? Number(row.net_balance_value) : undefined,
   unloadedTonnage: row.unloaded_tonnage !== null ? Number(row.unloaded_tonnage) : undefined,
   branchId: row.branch_id,
-  vehicleSetType: row.vehicle_set_type,
+  vehicleSetType: normalizeVehicleSetType(row.vehicle_set_type),
   vehicleBodyType: row.vehicle_body_type,
 };
 };
@@ -1354,8 +1354,17 @@ export async function upsertManyShipments(shipments: Shipment[]): Promise<void> 
 
 export async function upsertManyCargos(cargos: Cargo[]): Promise<void> {
   if (cargos.length === 0) return;
-  const { error } = await supabase.from('cargos').upsert(cargos.map(fromCargo));
-  if (error) throw error;
+  const BATCH_SIZE = 50;
+  for (let i = 0; i < cargos.length; i += BATCH_SIZE) {
+    const batch = cargos.slice(i, i + BATCH_SIZE).map(fromCargo);
+    let { error } = await supabase.from('cargos').upsert(batch);
+    if (error && isMissingSupervisorCol(error)) {
+      const batchWithoutSup = batch.map(({ supervisor_id, ...rest }) => rest);
+      const retry = await supabase.from('cargos').upsert(batchWithoutSup);
+      error = retry.error;
+    }
+    if (error) throw error;
+  }
 }
 
 // ─────────────────────────────────────────────

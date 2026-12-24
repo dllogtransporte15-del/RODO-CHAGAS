@@ -167,9 +167,19 @@ const App: React.FC = () => {
     stays, setStays,
     freightOffers, setFreightOffers,
     recordRecentShipmentUpdate,
+    autoClosedCargosInfo,
   } = useDatabase(currentUser);
 
   const { showToast } = useToast();
+
+  useEffect(() => {
+    if (autoClosedCargosInfo && autoClosedCargosInfo.count > 0) {
+      showToast(
+        `${autoClosedCargosInfo.count} carga(s) finalizada(s) automaticamente por completar 30 dias sem programação.`,
+        'info'
+      );
+    }
+  }, [autoClosedCargosInfo, showToast]);
 
   const isAnyModalActive = isAnyModalOpen;
   
@@ -2417,6 +2427,9 @@ const App: React.FC = () => {
         const newValue: any = loadData[key];
 
         if (key !== 'id' && key !== 'history' && key !== 'createdAt' && oldValue !== newValue) {
+          if (key === 'dailySchedule' && JSON.stringify(oldValue || []) === JSON.stringify(newValue || [])) {
+            return;
+          }
           const fieldName = FIELD_TRANSLATIONS[key] || key;
           let oldDisplayValue = oldValue;
           let newDisplayValue = newValue;
@@ -2489,14 +2502,22 @@ const App: React.FC = () => {
     } else { 
       if (!currentUser) return;
       
+      const duplicatedFromSeq = (loadData as any).duplicatedFromSequenceId;
+      const cleanLoadData = { ...loadData } as any;
+      delete cleanLoadData.duplicatedFromSequenceId;
+
       // Gerar um ID temporário para atualização otimista na UI
       const tempId = `TEMP-${Date.now()}`;
       const newLoad: Cargo = {
-        ...loadData,
+        ...cleanLoadData,
         id: tempId,
         createdAt: new Date().toISOString(),
-        createdById: (loadData as any).createdById || currentUser.id,
-        history: [createHistoryLog(`Carga iniciada (Aguardando ID do servidor)`)],
+        createdById: cleanLoadData.createdById || currentUser.id,
+        history: [createHistoryLog(
+          duplicatedFromSeq
+            ? `Carga criada a partir da duplicação da Carga #${duplicatedFromSeq}`
+            : `Carga iniciada (Aguardando ID do servidor)`
+        )],
       } as Cargo;
 
       
@@ -2976,7 +2997,7 @@ const App: React.FC = () => {
           <Route path="/appearance" element={<AppearancePage currentLogo={companyLogo} onSaveLogo={handleSaveLogo} currentTheme={themeImage} onSaveTheme={handleSaveThemeImage} themeMode={themeMode} onSaveThemeMode={handleSaveThemeMode} />} />
           <Route path="/system-monitor" element={<SystemMonitorPage currentUser={currentUser} profilePermissions={profilePermissions} onSavePermissions={handleSavePermissions} />} />
           <Route path="/shipment-history" element={<ShipmentHistoryPage shipments={visibleShipments} cargos={cargos} drivers={drivers} users={users} currentUser={currentUser} clients={clients} products={products} vehicles={vehicles} onDeleteShipment={handleDeleteShipment} onRevertStatus={handleRevertShipmentStatus} onDeleteAttachment={handleDeleteShipmentAttachment} onUpdatePrice={handleUpdateShipmentPrice} stays={stays} />} />
-          <Route path="/load-history" element={<LoadHistoryPage loads={closedLoads} clients={clients} products={products} users={users} currentUser={currentUser} shipments={shipments} onDeleteLoad={handleDeleteCargo} onReactivateLoad={handleReactivateLoad} />} />
+          <Route path="/load-history" element={<LoadHistoryPage loads={closedLoads} allLoads={cargos} clients={clients} products={products} users={users} branches={branches} currentUser={currentUser} profilePermissions={profilePermissions} shipments={shipments} onSaveLoad={handleSaveLoad} onDeleteLoad={handleDeleteCargo} onReactivateLoad={handleReactivateLoad} />} />
           <Route path="/operational-intelligence" element={!can('read', currentUser, 'operational-intelligence', profilePermissions) ? <Navigate to="/" replace /> : <OperationalIntelligencePage shipments={visibleShipments} cargos={cargos} users={users} currentUser={currentUser} clients={clients} branches={branches} vehicles={vehicles} drivers={drivers} products={products} stays={stays} companyLogo={companyLogo} onUpdatePrice={handleUpdateShipmentPrice} />} />
           <Route path="/layover-calculator" element={<LayoverCalculatorPage currentUser={currentUser} shipments={shipments} cargos={cargos} clients={clients} />} />
           <Route path="/freight-quote" element={<FreightQuotePage currentUser={currentUser} />} />

@@ -12,9 +12,10 @@ import {
   fetchCargos, fetchShipments, fetchUsers, fetchTickets, fetchProfilePermissions,
   fetchAppSettings, fetchShipmentLocks, fetchBranches, fetchFreightOffers,
   toClient, toOwner, toDriver, toVehicle, toProduct, toCargo, toShipment,
-  toUser, toTicket, toBranch, toFreightOffer
+  toUser, toTicket, toBranch, toFreightOffer, upsertManyCargos
 } from '../lib/db';
 import { getAllToolStays, StayRecord } from '../utils/toolStorage';
+import { isCargoInactiveForAutoClose, buildAutoClosedCargo } from '../utils/cargoInactivity';
 
 // ─── Module-level helpers (accessible from both loadAllData and realtime handler) ───
 
@@ -104,6 +105,41 @@ export function useDatabase(currentUser: User | null) {
 
   const isAnyModalActiveRef = useRef(false);
   const recentLocalUpdatesRef = useRef<Map<string, { status: ShipmentStatus; timestamp: number }>>(new Map());
+  const isAutoClosingCargosRef = useRef(false);
+  const [autoClosedCargosInfo, setAutoClosedCargosInfo] = useState<{ count: number; timestamp: number } | null>(null);
+
+  const runAutoCloseInactiveCargos = useCallback(async (sourceCargos: Cargo[]): Promise<Cargo[]> => {
+    if (!currentUser || currentUser.profile === 'Motorista' || currentUser.profile === 'Cliente') {
+      return sourceCargos;
+    }
+    if (isAutoClosingCargosRef.current) return sourceCargos;
+
+    const now = new Date();
+    const inactiveCargos = sourceCargos.filter(c => isCargoInactiveForAutoClose(c, now));
+    if (inactiveCargos.length === 0) return sourceCargos;
+
+    const closedMap = new Map<string, Cargo>();
+    for (const c of inactiveCargos) {
+      closedMap.set(c.id, buildAutoClosedCargo(c, now));
+    }
+
+    const updatedCargos = sourceCargos.map(c => closedMap.get(c.id) || c);
+    const closedList = Array.from(closedMap.values());
+
+    isAutoClosingCargosRef.current = true;
+    try {
+      console.log(`[useDatabase] Finalizando automaticamente ${closedList.length} carga(s) com 30+ dias sem programação.`);
+      await upsertManyCargos(closedList);
+      setAutoClosedCargosInfo({ count: closedList.length, timestamp: Date.now() });
+    } catch (err) {
+      console.error('[useDatabase] Erro ao finalizar cargas inativas automaticamente:', err);
+      return sourceCargos;
+    } finally {
+      isAutoClosingCargosRef.current = false;
+    }
+
+    return updatedCargos;
+  }, [currentUser]);
 
   const recordRecentShipmentUpdate = useCallback((id: string, status: ShipmentStatus) => {
     recentLocalUpdatesRef.current.set(id, { status, timestamp: Date.now() });
@@ -181,13 +217,14 @@ export function useDatabase(currentUser: User | null) {
 
         const effectiveShipments = mergeWithRecent(dbShipments);
         const syncedCargos = syncCargosWithShipments(dbCargos, effectiveShipments);
+        const finalCargos = await runAutoCloseInactiveCargos(syncedCargos);
         setClients(dbClients);
         setOwners(dbOwners);
         setDrivers(dbDrivers);
         setVehicles(dbVehicles);
         setProducts(dbProducts);
-        setCargos(syncedCargos);
-        cargosRef.current = syncedCargos;
+        setCargos(finalCargos);
+        cargosRef.current = finalCargos;
         setShipments(effectiveShipments);
         shipmentsRef.current = effectiveShipments;
         setUsers(dbUsers);
@@ -205,7 +242,7 @@ export function useDatabase(currentUser: User | null) {
 
         setNextIds(calculateNextIds(
           dbClients, dbOwners, dbDrivers, dbVehicles,
-          dbProducts, dbShipments, dbCargos, dbUsers, dbTickets, dbBranches, dbFreightOffers
+          dbProducts, dbShipments, finalCargos, dbUsers, dbTickets, dbBranches, dbFreightOffers
         ));
       }
 
@@ -216,7 +253,22 @@ export function useDatabase(currentUser: User | null) {
       clearTimeout(timeoutId);
       setIsLoading(false);
     }
-  }, [currentUser]);
+  }, [currentUser, runAutoCloseInactiveCargos]);
+
+  // Verificação periódica (a cada 15 min) para encerrar cargas que completarem 30 dias sem programação com o sistema aberto
+  useEffect(() => {
+    if (!currentUser || currentUser.profile === 'Motorista' || currentUser.profile === 'Cliente') return;
+    const interval = setInterval(async () => {
+      const currentList = cargosRef.current;
+      if (!currentList || currentList.length === 0) return;
+      const updated = await runAutoCloseInactiveCargos(currentList);
+      if (updated !== currentList) {
+        setCargos(updated);
+        cargosRef.current = updated;
+      }
+    }, 15 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, [currentUser, runAutoCloseInactiveCargos]);
 
   useEffect(() => {
     if (currentUser) {
@@ -655,5 +707,6 @@ export function useDatabase(currentUser: User | null) {
     loadAllData,
     isAnyModalActiveRef,
     recordRecentShipmentUpdate,
+    autoClosedCargosInfo,
   };
 }

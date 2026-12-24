@@ -8,6 +8,7 @@ import ShipmentHistoryModal from '../components/ShipmentHistoryModal';
 import type { Vehicle, Owner, User, ProfilePermissions, Shipment, Cargo } from '../types';
 import { VehicleSetType, VehicleBodyType, DriverClassification } from '../types';
 import { can } from '../auth';
+import { normalizeVehicleSetType } from '../utils/formatters';
 
 interface VehiclesPageProps {
   vehicles: Vehicle[];
@@ -153,7 +154,7 @@ const VehiclesPage: React.FC<VehiclesPageProps> = ({
           }
           return {
             plate,
-            setType: setType as VehicleSetType,
+            setType: normalizeVehicleSetType(setType) || (setType as VehicleSetType),
             bodyType: bodyType as VehicleBodyType,
             axles: parseInt(axles, 10),
             classification: classification as DriverClassification,

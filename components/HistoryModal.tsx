@@ -14,6 +14,7 @@ const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, history, u
   if (!isOpen) return null;
 
   const getUserName = (log: HistoryLog & { userName?: string }) => {
+    if (log.userId === 'system') return 'Sistema (Automático)';
     return users.find(u => u.id === log.userId)?.name || log.userName || 'Usuário Desconhecido';
   };
 
@@ -35,8 +36,8 @@ const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, history, u
         <div className="flex-1 overflow-y-auto pr-2">
           {history.length > 0 ? (
             <ol className="relative border-l border-gray-200 dark:border-gray-700">
-              {history.map((log) => (
-                <li key={log.id} className="mb-6 ml-4">
+              {history.map((log, idx) => (
+                <li key={`${log.id}-${idx}`} className="mb-6 ml-4">
                   <div className="absolute w-3 h-3 bg-gray-200 rounded-full mt-1.5 -left-1.5 border border-white dark:border-gray-900 dark:bg-gray-700"></div>
                   <time className="mb-1 text-sm font-normal leading-none text-gray-400 dark:text-gray-500">
                     {formatDate(log.timestamp)} por {getUserName(log)}

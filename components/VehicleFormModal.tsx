@@ -26,7 +26,7 @@ const VehicleFormModal: React.FC<VehicleFormModalProps> = ({
   const { showToast } = useToast();
   const getInitialState = (): Omit<Vehicle, 'id'> => ({
     plate: '',
-    setType: VehicleSetType.LSSimples,
+    setType: VehicleSetType.Truck,
     bodyType: VehicleBodyType.Graneleiro,
     classification: DriverClassification.Terceiro,
     ownerId: owners[0]?.id || '',

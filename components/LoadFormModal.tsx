@@ -9,7 +9,7 @@ import { UserPlusIcon } from './icons/UserPlusIcon';
 import { BRAZILIAN_CITIES } from '../brazilianCities';
 import { geocodeCity } from '../utils/geocoding';
 import { useToast } from '../hooks/useToast';
-import { autoFormatInput, parseLocation } from '../utils/formatters';
+import { autoFormatInput, parseLocation, normalizeAllowedVehicleTypes, sortAllowedVehicleTypes } from '../utils/formatters';
 import { validateCityFormat } from '../utils/cityUtils';
 import { fetchShipperReceivers, saveShipperReceiver } from '../utils/shipperReceiverStorage';
 import ShipperReceiverFormModal from './ShipperReceiverFormModal';
@@ -19,6 +19,7 @@ interface LoadFormModalProps {
   onClose: () => void;
   onSave: (load: Cargo | Omit<Cargo, 'id' | 'history' | 'createdAt' | 'createdById'>) => void;
   loadToEdit: Cargo | null;
+  loadToDuplicate?: Cargo | null;
   clients: Client[];
   products: Product[];
   currentUser: User;
@@ -36,7 +37,7 @@ const DEFAULT_ALLOWED_VEHICLE_TYPES = Object.values(VehicleSetType).map(setType 
     bodyTypes: Object.values(VehicleBodyType)
 }));
 
-const LoadFormModal: React.FC<LoadFormModalProps> = ({ isOpen, onClose, onSave, loadToEdit, clients, products, currentUser, users, loads, branches, initialStep = 1, offerToConvert }) => {
+const LoadFormModal: React.FC<LoadFormModalProps> = ({ isOpen, onClose, onSave, loadToEdit, loadToDuplicate = null, clients, products, currentUser, users, loads, branches, initialStep = 1, offerToConvert }) => {
   const getInitialState = (): Omit<Cargo, 'id' | 'history' | 'createdAt' | 'createdById'> => {
     const newSequenceId = loads.length > 0 ? Math.max(...loads.map(c => Number(c.sequenceId) || 0)) + 1 : 101;
     
@@ -143,7 +144,7 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({ isOpen, onClose, onSave, 
   const fileInputRef = useRef<HTMLInputElement>(null);
   
   // State for the new allowed vehicle types UI
-  const [currentSetType, setCurrentSetType] = useState<VehicleSetType>(VehicleSetType.LSSimples);
+  const [currentSetType, setCurrentSetType] = useState<VehicleSetType>(VehicleSetType.Truck);
   const [currentBodyTypes, setCurrentBodyTypes] = useState<VehicleBodyType[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const { showToast } = useToast();
@@ -242,8 +243,11 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({ isOpen, onClose, onSave, 
   useEffect(() => {
     if (isOpen && !prevIsOpen.current) {
         setStep(initialStep);
-        if (loadToEdit) {
-            const { history, createdAt, id, scheduledVolume, loadedVolume, ...editableLoad } = loadToEdit;
+        const sourceLoad = loadToEdit || loadToDuplicate;
+        if (sourceLoad) {
+            const isDuplicating = !loadToEdit && !!loadToDuplicate;
+            const { history, createdAt, id, scheduledVolume, loadedVolume, ...editableLoad } = sourceLoad;
+            const newSequenceId = loads.length > 0 ? Math.max(...loads.map(c => Number(c.sequenceId) || 0)) + 1 : 101;
             const pricingType = editableLoad.freightPricingType || editableLoad.freightLegs?.[0]?.pricingType || FreightPricingType.PorTonelada;
             const fixedComp = editableLoad.fixedCompanyFreight !== undefined 
               ? editableLoad.fixedCompanyFreight 
@@ -301,7 +305,10 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({ isOpen, onClose, onSave, 
             }
             
             setLoad({ 
-                ...editableLoad, 
+                ...editableLoad,
+                sequenceId: isDuplicating ? newSequenceId : editableLoad.sequenceId,
+                status: isDuplicating ? CargoStatus.EmAndamento : editableLoad.status,
+                loadingDeadline: isDuplicating ? '' : (editableLoad.loadingDeadline || ''),
                 freightPricingType: pricingType,
                 fixedCompanyFreight: fixedComp,
                 fixedDriverFreight: fixedDriv,
@@ -312,17 +319,17 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({ isOpen, onClose, onSave, 
                 icmsCalculationType: icmsCalcType,
                 icmsValue: icmsVal,
                 freightLegs: legs, 
-                dailySchedule: editableLoad.dailySchedule || [],
+                dailySchedule: isDuplicating ? [] : (editableLoad.dailySchedule || []),
                 observations: editableLoad.observations || '',
-                attachments: editableLoad.attachments || [],
-                allowedVehicleTypes: editableLoad.allowedVehicleTypes || [],
+                attachments: isDuplicating ? [] : (editableLoad.attachments || []),
+                allowedVehicleTypes: normalizeAllowedVehicleTypes(editableLoad.allowedVehicleTypes) || [],
                 salespersonName: editableLoad.salespersonName || '',
                 salespersonCommissionPerTon: editableLoad.salespersonCommissionPerTon || 0,
                 originLocation: editableLoad.originLocation || '',
                 destinationLocation: editableLoad.destinationLocation || '',
                 recipientClient: editableLoad.recipientClient || '',
                 branchId: editableLoad.branchId,
-                createdById: editableLoad.createdById || (loadToEdit.history && loadToEdit.history[0]?.userId) || '',
+                createdById: editableLoad.createdById || (sourceLoad.history && sourceLoad.history[0]?.userId) || '',
                 supervisorId: editableLoad.supervisorId || (currentUser.profile === UserProfile.Supervisor ? currentUser.id : ''),
             });
             setHasMultiLeg(editableLoad.freightLegs ? editableLoad.freightLegs.length > 1 : false);
@@ -335,7 +342,7 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({ isOpen, onClose, onSave, 
         }
     }
     prevIsOpen.current = isOpen;
-  }, [isOpen, initialStep, currentUser]);
+  }, [isOpen, initialStep, currentUser, loadToEdit, loadToDuplicate]);
   
   const { totalCompanyFreight, totalDriverFreight, totalDriverFreightPJ, totalDriverFreightPF, netMarginPercentage, exampleSimulation } = useMemo(() => {
     const pricingType = load.freightPricingType || FreightPricingType.PorTonelada;
@@ -675,7 +682,8 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({ isOpen, onClose, onSave, 
           ...finalLoadData,
           scheduledVolume: 0,
           loadedVolume: 0,
-        });
+          ...(loadToDuplicate ? { duplicatedFromSequenceId: loadToDuplicate.sequenceId } : {}),
+        } as any);
       }
     } catch (err) {
       console.error('Error saving load:', err);
@@ -771,15 +779,16 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({ isOpen, onClose, onSave, 
             const existingEntry = updatedTypes[existingIndex];
             const newBodyTypes = [...new Set([...existingEntry.bodyTypes, ...currentBodyTypes])];
             updatedTypes[existingIndex] = { ...existingEntry, bodyTypes: newBodyTypes };
-            return { ...prev, allowedVehicleTypes: updatedTypes };
+            return { ...prev, allowedVehicleTypes: sortAllowedVehicleTypes(updatedTypes) || updatedTypes };
         } else {
             // Add new entry
+            const nextTypes = [
+                ...(prev.allowedVehicleTypes || []),
+                { setType: currentSetType, bodyTypes: currentBodyTypes }
+            ];
             return {
                 ...prev,
-                allowedVehicleTypes: [
-                    ...(prev.allowedVehicleTypes || []),
-                    { setType: currentSetType, bodyTypes: currentBodyTypes }
-                ]
+                allowedVehicleTypes: sortAllowedVehicleTypes(nextTypes) || nextTypes
             };
         }
     });
@@ -806,7 +815,16 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({ isOpen, onClose, onSave, 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex justify-center items-center p-4 overscroll-contain modal-container">
       <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl p-6 md:p-8 max-w-5xl w-full max-h-[92vh] flex flex-col border border-gray-100 dark:border-gray-700 overscroll-contain">
-        <h2 className="text-2xl font-bold mb-2 text-gray-800 dark:text-white">{loadToEdit ? 'Editar Carga' : 'Nova Carga'}</h2>
+        <div className="mb-2">
+          <h2 className="text-2xl font-bold text-gray-800 dark:text-white">
+            {loadToEdit ? 'Editar Carga' : loadToDuplicate ? 'Duplicar Carga' : 'Nova Carga'}
+          </h2>
+          {!loadToEdit && loadToDuplicate && (
+            <p className="mt-1 text-xs font-medium text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-900/30 border border-indigo-200 dark:border-indigo-800/60 rounded-lg px-3 py-1.5">
+              Criando nova carga com base na Carga #{loadToDuplicate.sequenceId}. Revise ou edite as informações e adicione a programação antes de salvar.
+            </p>
+          )}
+        </div>
 
         {/* Stepper */}
         <div className="mb-6 flex items-center justify-center border-b dark:border-gray-700 pb-4">
@@ -1687,7 +1705,7 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({ isOpen, onClose, onSave, 
                     disabled={isSubmitting}
                     className="py-2 px-4 bg-primary text-white rounded-lg hover:bg-primary-dark disabled:opacity-50 flex items-center gap-2"
                   >
-                    {isSubmitting ? 'Salvando...' : 'Salvar Carga'}
+                    {isSubmitting ? 'Salvando...' : (loadToDuplicate && !loadToEdit ? 'Criar Carga Duplicada' : 'Salvar Carga')}
                   </button>
                 )}
             </div>

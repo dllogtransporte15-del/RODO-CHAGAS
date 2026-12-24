@@ -155,17 +155,17 @@ export interface DriverLocation {
 }
 
 export enum VehicleSetType {
-  LSSimples = "LS Simples",
-  LSTrucada = "LS Trucada",
-  Vanderleia = "Vanderleia",
-  Bitrem7e = "Bitrem 7e",
-  Bitrem8e = "Bitrem 8e",
-  Cavalo4e = "Cavalo 4e",
-  Carreta4e = "Carreta 4e",
-  Rodotrem3x3 = "Rodotrem (3x3)",
-  Rodotrem = "Rodotrem",
-  Truck = "Caminhão Truck",
-  Bitruck = "Bitruck",
+  Truck = "TRUCK (3 EIXOS - 14 TON)",
+  Bitruck = "BITRUCK (4 EIXOS - 20 TON)",
+  LSSimples = "LS SIMPLES (5 EIXOS - 26,5 TON)",
+  LSTrucada = "LS TRUCADA (6 EIXOS - 32 TON)",
+  Vanderleia = "VANDERLÉIA (6 EIXOS - 34 TON)",
+  Bitrem7e = "BITREM (7 EIXOS - 38 TON)",
+  Bitrem8e = "BITREM (8 EIXOS - 44 TON)",
+  Cavalo4e = "CAVALO 4E (7 EIXOS - 38 TON)",
+  Carreta4e = "CARRETA 4E (7 EIXOS - 40 TON)",
+  Rodotrem3x3 = "RODOTREM (3X3) (9 EIXOS - 50 TON)",
+  Rodotrem = "RODOTREM (9 EIXOS - 50 TON)",
 }
 
 export enum VehicleBodyType {

@@ -3,7 +3,8 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import type { Cargo, Client, Product, Shipment, User } from '../types';
 import { DailyScheduleType, CargoStatus, UserProfile, ShipmentStatus, FreightPricingType } from '../types';
 import VolumeBar from './VolumeBar';
-import { Trash2, Eye, Truck, ChevronDown, ChevronUp } from 'lucide-react';
+import { Trash2, Eye, Truck, ChevronDown, ChevronUp, Copy } from 'lucide-react';
+import { getCargoInactivityDays, CARGO_INACTIVITY_LIMIT_DAYS } from '../utils/cargoInactivity';
 import { PlusIcon } from './icons/PlusIcon';
 import { HistoryIcon } from './icons/HistoryIcon';
 import { Search, Filter, X, ChevronLeft, ChevronRight, ArrowUpDown, MapPin, Calendar } from 'lucide-react';
@@ -27,6 +28,7 @@ interface LoadTableProps {
   onReactivate?: (load: Cargo) => void;
   onFinalize?: (load: Cargo) => void;
   onEdit?: (load: Cargo) => void;
+  onDuplicate?: (load: Cargo) => void;
   onClose?: (load: Cargo) => void;
   onShowHistory?: (load: Cargo) => void;
   onShowDetails?: (load: Cargo) => void;
@@ -44,7 +46,7 @@ interface LoadTableProps {
   onHistoryFiltersChange?: (filters: LoadFilters) => void;
 }
 
-const LoadTable: React.FC<LoadTableProps> = ({ loads, clients, products, shipments, dailyBalanceDate, onDailyBalanceDateChange, onCreateShipment, onSuspend, onReactivate, onFinalize, onEdit, onClose, onShowHistory, onShowDetails, onEditSchedule, onShowShipments, onRecommendDrivers, onDelete, onRequestLoadOrder, currentUser, users = [], stays = [], tickets = [], onFilteredLoadsChange, historyFilters, onHistoryFiltersChange }) => {
+const LoadTable: React.FC<LoadTableProps> = ({ loads, clients, products, shipments, dailyBalanceDate, onDailyBalanceDateChange, onCreateShipment, onSuspend, onReactivate, onFinalize, onEdit, onDuplicate, onClose, onShowHistory, onShowDetails, onEditSchedule, onShowShipments, onRecommendDrivers, onDelete, onRequestLoadOrder, currentUser, users = [], stays = [], tickets = [], onFilteredLoadsChange, historyFilters, onHistoryFiltersChange }) => {
   const [openActionMenu, setOpenActionMenu] = useState<string | null>(null);
   const [expandedCardId, setExpandedCardId] = useState<string | null>(null);
   const [quickStatusFilter, setQuickStatusFilter] = useState<'all' | 'L' | 'F' | 'V' | 'SP' | 'S'>('all');
@@ -765,6 +767,8 @@ const LoadTable: React.FC<LoadTableProps> = ({ loads, clients, products, shipmen
             'border-l-slate-600';
 
           const isCardExpanded = expandedCardId === load.id;
+          const inactivityDays = load.status !== CargoStatus.Fechada ? getCargoInactivityDays(load) : 0;
+          const daysUntilAutoClose = Math.max(0, CARGO_INACTIVITY_LIMIT_DAYS - inactivityDays);
           const comName = users.find(u => u.id === load.createdById)?.name || 'N/A';
           const explicitSupUser = load.supervisorId ? users.find(u => u.id === load.supervisorId) : null;
           const fallbackHistoryUser = !load.supervisorId && load.history?.[0]?.userId
@@ -849,7 +853,19 @@ const LoadTable: React.FC<LoadTableProps> = ({ loads, clients, products, shipmen
                         
                       const toShow = upcoming.slice(0, 3);
                       if (upcoming.length === 0) {
-                         return <span className={`text-[11px] text-slate-400 font-medium italic mt-1 pb-1 ${onEditSchedule ? 'group-hover:text-slate-500 dark:group-hover:text-slate-300' : ''}`}>Sem lançamentos</span>;
+                         return (
+                           <div className="flex flex-col gap-0.5 mt-1 pb-1">
+                             <span className={`text-[11px] text-slate-400 font-medium italic ${onEditSchedule ? 'group-hover:text-slate-500 dark:group-hover:text-slate-300' : ''}`}>Sem lançamentos</span>
+                             {load.status !== CargoStatus.Fechada && inactivityDays >= 20 && (
+                               <span
+                                 className="inline-flex items-center w-fit px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
+                                 title={`Sem programação há ${inactivityDays} dia(s). Será finalizada automaticamente em ${daysUntilAutoClose} dia(s) se nenhuma programação for adicionada.`}
+                               >
+                                 Inativa {inactivityDays}d · fecha em {daysUntilAutoClose}d
+                               </span>
+                             )}
+                           </div>
+                         );
                       }
 
                       return (
@@ -1062,6 +1078,11 @@ const LoadTable: React.FC<LoadTableProps> = ({ loads, clients, products, shipmen
                               Editar Carga
                             </button>
                           )}
+                          {onDuplicate && (
+                            <button onClick={() => { onDuplicate(load); setOpenActionMenu(null); }} className="w-full text-left px-4 py-2 text-sm text-indigo-600 dark:text-indigo-400 font-medium hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center gap-2">
+                              <Copy className="h-4 w-4" /> Duplicar Carga
+                            </button>
+                          )}
                           {onEditSchedule && (
                             <button onClick={() => { onEditSchedule(load); setOpenActionMenu(null); }} className="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700">
                               Editar Programação
@@ -1144,6 +1165,16 @@ const LoadTable: React.FC<LoadTableProps> = ({ loads, clients, products, shipmen
                       >
                         <Eye className="w-3.5 h-3.5" />
                         <span>Detalhes</span>
+                      </button>
+                    )}
+                    {onDuplicate && (
+                      <button
+                        type="button"
+                        onClick={() => onDuplicate(load)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700/60 text-indigo-600 dark:text-indigo-400 font-semibold hover:bg-indigo-50 dark:hover:bg-indigo-900/30 transition-colors"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Duplicar</span>
                       </button>
                     )}
                     {onShowShipments && (

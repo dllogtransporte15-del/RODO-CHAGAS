@@ -1,3 +1,5 @@
+import { VehicleSetType, VehicleBodyType } from '../types';
+
 export const formatCPF = (value: string): string => {
   const numeric = (value || '').replace(/\D/g, '').slice(0, 11);
   if (numeric.length <= 3) return numeric;
@@ -76,23 +78,135 @@ export const autoFormatInput = (name: string, value: string): string => {
   return value;
 };
 
+export const VEHICLE_SET_TYPE_ORDER: VehicleSetType[] = Object.values(VehicleSetType);
+
+const LEGACY_VEHICLE_SET_TYPE_MAP: Record<string, VehicleSetType> = {
+  'caminhão truck': VehicleSetType.Truck,
+  'caminhao truck': VehicleSetType.Truck,
+  'truck': VehicleSetType.Truck,
+  'truck (3 eixos)': VehicleSetType.Truck,
+  'truck (3 eixos - 14 ton)': VehicleSetType.Truck,
+
+  'bitruck': VehicleSetType.Bitruck,
+  'bitruck (4 eixos)': VehicleSetType.Bitruck,
+  'bitruck (4 eixos - 20 ton)': VehicleSetType.Bitruck,
+
+  'ls simples': VehicleSetType.LSSimples,
+  'ls simples (5 eixos)': VehicleSetType.LSSimples,
+  'ls simples (5 eixos - 26,5 ton)': VehicleSetType.LSSimples,
+
+  'ls trucada': VehicleSetType.LSTrucada,
+  'ls trucada (6 eixos)': VehicleSetType.LSTrucada,
+  'ls trucada (6 eixos - 32 ton)': VehicleSetType.LSTrucada,
+
+  'vanderleia': VehicleSetType.Vanderleia,
+  'vanderléia': VehicleSetType.Vanderleia,
+  'vanderleia (6 eixos)': VehicleSetType.Vanderleia,
+  'vanderléia (6 eixos)': VehicleSetType.Vanderleia,
+  'vanderleia (6 eixos - 34 ton)': VehicleSetType.Vanderleia,
+  'vanderléia (6 eixos - 34 ton)': VehicleSetType.Vanderleia,
+
+  'bitrem 7e': VehicleSetType.Bitrem7e,
+  'bitrem (7 eixos)': VehicleSetType.Bitrem7e,
+  'bitrem (7 eixos - 38 ton)': VehicleSetType.Bitrem7e,
+
+  'bitrem 8e': VehicleSetType.Bitrem8e,
+  'bitrem (8 eixos)': VehicleSetType.Bitrem8e,
+  'bitrem (8 eixos - 44 ton)': VehicleSetType.Bitrem8e,
+
+  'cavalo 4e': VehicleSetType.Cavalo4e,
+  'cavalo 4e (7 eixos)': VehicleSetType.Cavalo4e,
+  'cavalo 4e (7 eixos - 38 ton)': VehicleSetType.Cavalo4e,
+
+  'carreta 4e': VehicleSetType.Carreta4e,
+  'carreta 4e (7 eixos)': VehicleSetType.Carreta4e,
+  'carreta 4e (7 eixos - 40 ton)': VehicleSetType.Carreta4e,
+
+  'rodotrem (3x3)': VehicleSetType.Rodotrem3x3,
+  'rodotrem (3x3) (9 eixos)': VehicleSetType.Rodotrem3x3,
+  'rodotrem (3x3) (9 eixos - 50 ton)': VehicleSetType.Rodotrem3x3,
+
+  'rodotrem': VehicleSetType.Rodotrem,
+  'rodotrem (9 eixos)': VehicleSetType.Rodotrem,
+  'rodotrem (9 eixos - 50 ton)': VehicleSetType.Rodotrem,
+};
+
+export const normalizeVehicleSetType = (value?: string | null): VehicleSetType | undefined => {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if ((VEHICLE_SET_TYPE_ORDER as string[]).includes(trimmed)) {
+    return trimmed as VehicleSetType;
+  }
+  const key = trimmed.toLowerCase();
+  if (LEGACY_VEHICLE_SET_TYPE_MAP[key]) {
+    return LEGACY_VEHICLE_SET_TYPE_MAP[key];
+  }
+  return trimmed as VehicleSetType;
+};
+
+export const sortAllowedVehicleTypes = <T extends { setType: VehicleSetType; bodyTypes: VehicleBodyType[] }>(
+  allowed?: T[]
+): T[] | undefined => {
+  if (!allowed) return allowed;
+  const orderMap = new Map<string, number>(VEHICLE_SET_TYPE_ORDER.map((v, idx) => [v, idx]));
+  return [...allowed].sort((a, b) => {
+    const idxA = orderMap.has(a.setType) ? orderMap.get(a.setType)! : Number.MAX_SAFE_INTEGER;
+    const idxB = orderMap.has(b.setType) ? orderMap.get(b.setType)! : Number.MAX_SAFE_INTEGER;
+    return idxA - idxB;
+  });
+};
+
+export const normalizeAllowedVehicleTypes = (
+  allowed?: { setType: string; bodyTypes: VehicleBodyType[] }[] | null
+): { setType: VehicleSetType; bodyTypes: VehicleBodyType[] }[] | undefined => {
+  if (!allowed || !Array.isArray(allowed)) return undefined;
+  const merged = new Map<VehicleSetType, Set<VehicleBodyType>>();
+  for (const item of allowed) {
+    const normalized = normalizeVehicleSetType(item?.setType);
+    if (!normalized) continue;
+    if (!merged.has(normalized)) {
+      merged.set(normalized, new Set());
+    }
+    const bodySet = merged.get(normalized)!;
+    for (const bt of item.bodyTypes || []) {
+      bodySet.add(bt);
+    }
+  }
+  const result = Array.from(merged.entries()).map(([setType, bodySet]) => ({
+    setType,
+    bodyTypes: Array.from(bodySet),
+  }));
+  return sortAllowedVehicleTypes(result);
+};
+
 export const FRETEBRAS_VEHICLE_MAP: Record<string, string | null> = {
-  'LS Simples': null,
-  'Cavalo 4e': null,
-  'Bitrem 8e': null,
-  'Rodotrem (3x3)': 'Bitrem 9 eixos',
-  'Carreta 4e': 'Carreta 4º eixo',
-  'Bitrem 7e': 'Bitrem 7 eixos',
-  'LS Trucada': 'Carreta LS',
-  'Vanderleia': 'Vanderléia',
-  'Caminhão Truck': 'Truck',
+  [VehicleSetType.Truck]: 'TRUCK',
+  [VehicleSetType.Bitruck]: 'BITRUCK',
+  [VehicleSetType.LSSimples]: 'CARRETA',
+  [VehicleSetType.LSTrucada]: 'CARRETA LS',
+  [VehicleSetType.Vanderleia]: 'VANDERLÉIA',
+  [VehicleSetType.Bitrem7e]: 'BITREM',
+  [VehicleSetType.Bitrem8e]: 'BITRENZÃO',
+  [VehicleSetType.Cavalo4e]: 'BITREM',
+  [VehicleSetType.Carreta4e]: 'CARRETA 4º EIXO',
+  [VehicleSetType.Rodotrem3x3]: 'BITRENZÃO',
+  [VehicleSetType.Rodotrem]: 'RODOTREM',
 };
 
 export const formatFretebrasVehicleTypes = (allowed?: { setType: string }[]): string => {
   if (!allowed || allowed.length === 0) return '';
-  const mapped = allowed
-    .map(t => {
-      const typeStr = t.setType;
+  const orderMap = new Map<string, number>(VEHICLE_SET_TYPE_ORDER.map((v, idx) => [v, idx]));
+  const normalizedList = allowed
+    .map(t => normalizeVehicleSetType(t.setType) || t.setType)
+    .sort((a, b) => {
+      const idxA = orderMap.has(a) ? orderMap.get(a)! : Number.MAX_SAFE_INTEGER;
+      const idxB = orderMap.has(b) ? orderMap.get(b)! : Number.MAX_SAFE_INTEGER;
+      return idxA - idxB;
+    });
+
+  const mapped = normalizedList
+    .map(typeStr => {
       if (Object.prototype.hasOwnProperty.call(FRETEBRAS_VEHICLE_MAP, typeStr)) {
         return FRETEBRAS_VEHICLE_MAP[typeStr];
       }

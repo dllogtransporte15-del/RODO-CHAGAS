@@ -47,6 +47,7 @@ const LoadsPage: React.FC<LoadsPageProps> = ({ loads, setLoads, clients, product
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [loadToEdit, setLoadToEdit] = useState<Cargo | null>(null);
+  const [loadToDuplicate, setLoadToDuplicate] = useState<Cargo | null>(null);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
   const [selectedLoadForHistory, setSelectedLoadForHistory] = useState<Cargo | null>(null);
   const [dailyBalanceDate, setDailyBalanceDate] = useState(new Date().toISOString().split('T')[0]);
@@ -76,6 +77,7 @@ const LoadsPage: React.FC<LoadsPageProps> = ({ loads, setLoads, clients, product
       } else {
         // Client request - open LoadFormModal
         setLoadToEdit(null);
+        setLoadToDuplicate(null);
         setInitialModalStep(1);
         setIsModalOpen(true);
       }
@@ -118,17 +120,28 @@ const LoadsPage: React.FC<LoadsPageProps> = ({ loads, setLoads, clients, product
 
   const handleOpenModal = () => {
     setLoadToEdit(null);
+    setLoadToDuplicate(null);
     setInitialModalStep(1);
     setIsModalOpen(true);
   };
 
   const handleCloseModal = () => {
     setIsModalOpen(false);
+    setLoadToEdit(null);
+    setLoadToDuplicate(null);
     if (setOfferToConvert) setOfferToConvert(null);
   };
 
   const handleEditLoad = (load: Cargo) => {
+    setLoadToDuplicate(null);
     setLoadToEdit(load);
+    setInitialModalStep(1);
+    setIsModalOpen(true);
+  };
+
+  const handleDuplicateLoad = (load: Cargo) => {
+    setLoadToEdit(null);
+    setLoadToDuplicate(load);
     setInitialModalStep(1);
     setIsModalOpen(true);
   };
@@ -151,6 +164,7 @@ const LoadsPage: React.FC<LoadsPageProps> = ({ loads, setLoads, clients, product
   };
 
   const handleEditSchedule = (load: Cargo) => {
+    setLoadToDuplicate(null);
     setLoadToEdit(load);
     setInitialModalStep(2); // Step 2 is the scheduling timeline
     setIsModalOpen(true);
@@ -179,6 +193,7 @@ const LoadsPage: React.FC<LoadsPageProps> = ({ loads, setLoads, clients, product
             dailyBalanceDate={dailyBalanceDate}
             onDailyBalanceDateChange={setDailyBalanceDate}
             onEdit={canUpdate ? handleEditLoad : undefined}
+            onDuplicate={canCreate ? handleDuplicateLoad : undefined}
             onClose={(hasFeature(currentUser, 'loads.close', profilePermissions) && (canDelete || [UserProfile.Supervisor, UserProfile.Coordenador, UserProfile.AgenciadorLider, UserProfile.AgenciadorEmbarque].includes(currentUser.profile))) ? handleCloseLoad : undefined}
             onShowHistory={handleShowHistory}
             onReactivate={(hasFeature(currentUser, 'loads.suspend_reactivate', profilePermissions) && currentUser.profile !== UserProfile.Embarcador && currentUser.profile !== UserProfile.Motorista) ? onReactivateLoad : undefined}
@@ -200,6 +215,7 @@ const LoadsPage: React.FC<LoadsPageProps> = ({ loads, setLoads, clients, product
         onClose={handleCloseModal}
         onSave={handleSaveLoad}
         loadToEdit={loadToEdit}
+        loadToDuplicate={loadToDuplicate}
         clients={clients}
         products={products}
         currentUser={currentUser}
