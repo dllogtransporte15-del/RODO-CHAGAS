@@ -1,3 +1,5 @@
+import { getCoordsSync } from './geocoding';
+
 export function getDistanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371; // Radius of the earth in km
   const dLat = deg2rad(lat2 - lat1);
@@ -14,4 +16,23 @@ export function getDistanceKm(lat1: number, lon1: number, lat2: number, lon2: nu
 
 function deg2rad(deg: number) {
   return deg * (Math.PI / 180);
+}
+
+export function calculateRoadDistanceKm(
+  origin?: string | { lat: number; lng: number } | null,
+  destination?: string | { lat: number; lng: number } | null,
+  routeFallback?: string | null
+): number {
+  let origCoords = typeof origin === 'object' ? origin : (origin ? getCoordsSync(origin) : null);
+  let destCoords = typeof destination === 'object' ? destination : (destination ? getCoordsSync(destination) : null);
+
+  if ((!origCoords || !destCoords) && routeFallback && routeFallback.includes('x')) {
+    const [oPart, dPart] = routeFallback.split(/\s+x\s+/i);
+    if (!origCoords && oPart) origCoords = getCoordsSync(oPart.trim());
+    if (!destCoords && dPart) destCoords = getCoordsSync(dPart.trim());
+  }
+
+  if (!origCoords || !destCoords) return 0;
+  const straight = getDistanceKm(origCoords.lat, origCoords.lng, destCoords.lat, destCoords.lng);
+  return Math.round(straight * 1.25);
 }

@@ -1687,6 +1687,123 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({ isOpen, onClose, onSave, 
                     </div>
                     <div className="col-span-1 md:col-span-2 flex items-center space-x-6"><label className="flex items-center space-x-2 cursor-pointer"><input type="checkbox" name="requiresScheduling" checked={load.requiresScheduling} onChange={handleChange} className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary" /><span className="text-sm text-gray-700 dark:text-gray-300">Exige Agendamento</span></label><label className="flex items-center space-x-2 cursor-pointer"><input type="checkbox" name="requiresTracker" checked={load.requiresTracker || false} onChange={handleChange} className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary" /><span className="text-sm text-gray-700 dark:text-gray-300">Precisa de Rastreador</span></label></div>
                 </div>
+
+                {/* Disparo Automático de E-mail Corporativo */}
+                <div className="border-t dark:border-gray-600 pt-4">
+                  <div className="flex items-center justify-between mb-3">
+                    <div>
+                      <h3 className="text-base font-semibold text-gray-700 dark:text-gray-200">
+                        Disparo Automático de E-mail (Opcional)
+                      </h3>
+                      <p className="text-xs text-gray-500 dark:text-gray-400">
+                        Envie automaticamente documentos da viagem para o cliente nas mudanças de etapa dos embarques desta carga.
+                      </p>
+                    </div>
+                    <label className="flex items-center gap-2 cursor-pointer text-sm font-semibold text-gray-700 dark:text-gray-200">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(load.autoEmailConfig?.enabled)}
+                        onChange={(e) => {
+                          const enabled = e.target.checked;
+                          setLoad(prev => ({
+                            ...prev,
+                            autoEmailConfig: {
+                              enabled,
+                              onLoadingRelease: prev.autoEmailConfig?.onLoadingRelease || { enabled: true, recipients: [] },
+                              onFiscalRelease: prev.autoEmailConfig?.onFiscalRelease || { enabled: true, recipients: [] },
+                            }
+                          }));
+                        }}
+                        className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
+                      />
+                      <span>Ativar</span>
+                    </label>
+                  </div>
+
+                  {load.autoEmailConfig?.enabled && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-xl border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50/40 dark:bg-indigo-950/20">
+                      <div className="space-y-2">
+                        <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-gray-800 dark:text-gray-100">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(load.autoEmailConfig?.onLoadingRelease?.enabled)}
+                            onChange={(e) => setLoad(prev => ({
+                              ...prev,
+                              autoEmailConfig: {
+                                ...(prev.autoEmailConfig || { enabled: true }),
+                                onLoadingRelease: {
+                                  enabled: e.target.checked,
+                                  recipients: prev.autoEmailConfig?.onLoadingRelease?.recipients || [],
+                                }
+                              }
+                            }))}
+                            className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
+                          />
+                          <span>Regra 1: Ag. Seguradora → Ag. Carregamento (Ordem de Carregamento)</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={(load.autoEmailConfig?.onLoadingRelease?.recipients || []).join(', ')}
+                          onChange={(e) => {
+                            const recipients = e.target.value.split(/[,;\s]+/).map(s => s.trim()).filter(Boolean);
+                            setLoad(prev => ({
+                              ...prev,
+                              autoEmailConfig: {
+                                ...(prev.autoEmailConfig || { enabled: true }),
+                                onLoadingRelease: {
+                                  enabled: prev.autoEmailConfig?.onLoadingRelease?.enabled ?? true,
+                                  recipients,
+                                }
+                              }
+                            }));
+                          }}
+                          placeholder="E-mails separados por vírgula (ex: logistica@cliente.com.br)"
+                          className="w-full p-2 text-xs border rounded dark:bg-gray-700 dark:border-gray-600"
+                        />
+                      </div>
+
+                      <div className="space-y-2">
+                        <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-gray-800 dark:text-gray-100">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(load.autoEmailConfig?.onFiscalRelease?.enabled)}
+                            onChange={(e) => setLoad(prev => ({
+                              ...prev,
+                              autoEmailConfig: {
+                                ...(prev.autoEmailConfig || { enabled: true }),
+                                onFiscalRelease: {
+                                  enabled: e.target.checked,
+                                  recipients: prev.autoEmailConfig?.onFiscalRelease?.recipients || [],
+                                }
+                              }
+                            }))}
+                            className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
+                          />
+                          <span>Regra 2: Ag. Nota → Ag. Adiantamento (CT-e, MDF-e e NF-e)</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={(load.autoEmailConfig?.onFiscalRelease?.recipients || []).join(', ')}
+                          onChange={(e) => {
+                            const recipients = e.target.value.split(/[,;\s]+/).map(s => s.trim()).filter(Boolean);
+                            setLoad(prev => ({
+                              ...prev,
+                              autoEmailConfig: {
+                                ...(prev.autoEmailConfig || { enabled: true }),
+                                onFiscalRelease: {
+                                  enabled: prev.autoEmailConfig?.onFiscalRelease?.enabled ?? true,
+                                  recipients,
+                                }
+                              }
+                            }));
+                          }}
+                          placeholder="E-mails separados por vírgula (ex: fiscal@cliente.com.br)"
+                          className="w-full p-2 text-xs border rounded dark:bg-gray-700 dark:border-gray-600"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
             </div>
           )}
         </form>

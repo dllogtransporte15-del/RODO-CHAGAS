@@ -5,14 +5,78 @@ import { Shipment, Cargo, Client, Product, Vehicle } from "../types";
 import { formatLocationForPrint } from "./locationUtils";
 import { findShipperReceiverByName } from "./shipperReceiverStorage";
 
+export const COMPANY_MATRIZ_INFO = {
+  name: "RODOCHAGAS LOGÍSTICA",
+  razaoSocial: "RODOCHAGAS LOGÍSTICA E TRANSPORTES LTDA",
+  cnpj: "57.359.600/0001-68",
+  cnpjLine: "CNPJ: 57.359.600/0001-68",
+  address: "Rua Monteiro Lobato, 325 - Vila Nova - Poços de Caldas/MG - 37701-110",
+  city: "Poços de Caldas",
+  state: "MG",
+  email: "contato@rodochagas.com.br",
+};
+
+export function getStoredCompanyLogo(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return localStorage.getItem("rodochagas_companyLogo") || null;
+  } catch {
+    return null;
+  }
+}
+
+export function addPdfLogo(
+  doc: jsPDF,
+  logo: string | null | undefined,
+  opts: { x: number; y: number; width: number; height: number; align?: "left" | "right" | "center" }
+): boolean {
+  const effectiveLogo = logo || getStoredCompanyLogo();
+  if (!effectiveLogo) return false;
+  try {
+    const format = effectiveLogo.includes("image/jpeg") || effectiveLogo.includes("image/jpg") ? "JPEG" : "PNG";
+    doc.addImage(effectiveLogo, format, opts.x, opts.y, opts.width, opts.height);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeOriginText(originOrCargo?: string | { origin?: string; originLocation?: string } | null): string {
+  const raw = typeof originOrCargo === "string"
+    ? originOrCargo
+    : [originOrCargo?.origin, originOrCargo?.originLocation].filter(Boolean).join(" ");
+  return String(raw || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase()
+    .trim();
+}
+
+export function isGoiasOrigin(origin?: string | { origin?: string; originLocation?: string } | null, _extra?: any): boolean {
+  const norm = normalizeOriginText(origin);
+  return /(?:,\s*|-\s*|\/\s*|\s)GO(?:\b|$)/.test(norm) || norm.includes("GOIAS") || norm.includes("CATALAO") || norm.includes("RIO VERDE");
+}
+
+export function isMinasOrigin(origin?: string | { origin?: string; originLocation?: string } | null, _extra?: any): boolean {
+  const norm = normalizeOriginText(origin);
+  return /(?:,\s*|-\s*|\/\s*|\s)MG(?:\b|$)/.test(norm) || norm.includes("MINAS GERAIS") || norm.includes("POCOS DE CALDAS");
+}
+
+export function isSpOrigin(origin?: string | { origin?: string; originLocation?: string } | null, _extra?: any): boolean {
+  const norm = normalizeOriginText(origin);
+  return /(?:,\s*|-\s*|\/\s*|\s)SP(?:\b|$)/.test(norm) || norm.includes("SAO PAULO");
+}
+
 export const generateLoadingOrderPDF = (
   shipment: Shipment,
   cargo: Cargo,
   clients: Client[],
   products: Product[],
   vehicles: Vehicle[],
-  companyLogo?: string | null
-) => {
+  companyLogo?: string | null,
+  _extra?: any,
+  options?: { returnBase64Only?: boolean }
+): { base64: string; filename: string; sizeBytes: number } | void => {
   const doc = new jsPDF();
   const client = clients.find((c) => c.id === cargo.clientId);
   const product = products.find((p) => p.id === cargo.productId);
@@ -168,7 +232,16 @@ export const generateLoadingOrderPDF = (
   const footerText = "Este documento é exclusivo para controle interno de carregamento da RODO CHAGAS LOGÍSTICA. As informações aqui contidas são confidenciais.";
   doc.text(footerText, pageWidth / 2, pageHeight - 10, { align: 'center' });
 
+  const filename = `OC_${shipment.id}_${shipment.horsePlate.toUpperCase()}.pdf`;
+
+  if (options?.returnBase64Only) {
+    const dataUri = doc.output('datauristring');
+    const base64 = dataUri.includes(',') ? dataUri.split(',')[1] : dataUri;
+    const sizeBytes = Math.round((base64.length * 3) / 4);
+    return { base64, filename, sizeBytes };
+  }
+
   // Save PDF
-  doc.save(`OC_${shipment.id}_${shipment.horsePlate.toUpperCase()}.pdf`);
+  doc.save(filename);
 };
 

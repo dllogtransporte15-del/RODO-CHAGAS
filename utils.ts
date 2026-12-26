@@ -1,5 +1,5 @@
-import type { FreightOffer, Cargo } from './types';
-import { CargoStatus } from './types';
+import type { FreightOffer, Cargo, Product } from './types';
+import { CargoStatus, ShipmentStatus } from './types';
 
 export const formatId = (num: number, prefix: string, pad: number = 3): string => {
   return `${prefix}-${String(num).padStart(pad, '0')}`;
@@ -182,7 +182,6 @@ export const hasDriverEffectiveShipment = (
     return isEffectiveStatus || !!hasEffectiveHistory;
   });
 };
-
 export const hasVehicleEffectiveShipment = (
   horsePlate?: string,
   excludeShipmentId?: string,
@@ -216,4 +215,516 @@ export const hasVehicleEffectiveShipment = (
     return isEffectiveStatus || !!hasEffectiveHistory;
   });
 };
+
+// ==========================================
+// UTILITÁRIOS FINANCEIROS, CT-E, CIOT E PERÍODOS
+// ==========================================
+
+export const findCargoById = (cargos?: Cargo[] | null, cargoId?: string | number | null): Cargo | undefined => {
+  if (!cargoId || !cargos || cargos.length === 0) return undefined;
+  const strId = String(cargoId).trim();
+  const cleanNum = strId.replace(/\D/g, '');
+  return cargos.find(c =>
+    c.id === strId ||
+    String(c.id).toLowerCase() === strId.toLowerCase() ||
+    (c.sequenceId !== undefined && c.sequenceId !== null && String(c.sequenceId) === strId) ||
+    (cleanNum && c.sequenceId !== undefined && c.sequenceId !== null && String(c.sequenceId) === cleanNum) ||
+    (c.sequenceId !== undefined && c.sequenceId !== null && `crg-${c.sequenceId}` === strId.toLowerCase())
+  );
+};
+
+export const findProductForCargo = (products?: Product[] | null, cargo?: Cargo | null): Product | undefined => {
+  if (!cargo || !products || products.length === 0) return undefined;
+  const prodId = cargo.productId ? String(cargo.productId).trim() : '';
+  if (!prodId) return undefined;
+  return products.find(p =>
+    p.id === prodId ||
+    String(p.id).toLowerCase() === prodId.toLowerCase() ||
+    (p.name && p.name.trim().toLowerCase() === prodId.toLowerCase())
+  );
+};
+
+export function isCteApplicableForStatus(status?: string | null): boolean {
+  if (!status) return true;
+  const nonCteStatuses = [
+    'Pendente',
+    'Pré-cadastro',
+    'Ag. Cadastro',
+    'Ag. Seguradora',
+    'Ag. Carregamento',
+    'Ag. Nota',
+    'PreCadastro',
+    'AguardandoSeguradora',
+    'AguardandoCarregamento',
+    'AguardandoNota',
+    'Cancelado'
+  ];
+  return !nonCteStatuses.includes(status);
+}
+
+export function getShipmentCte(shipment?: { status?: any; cteNumber?: string; documents?: any } | null): string {
+  if (!shipment) return '-';
+  if (shipment.status && !isCteApplicableForStatus(shipment.status)) return '-';
+
+  const cancelledNumbers: string[] = [];
+  if (Array.isArray(shipment.documents?.cancelled_ctes)) {
+    for (const c of shipment.documents.cancelled_ctes) {
+      const numStr = String(c?.cteNumber || '').trim();
+      if (numStr && !cancelledNumbers.includes(numStr)) {
+        cancelledNumbers.push(numStr);
+      }
+    }
+  }
+
+  let directNum = '';
+  if (shipment.cteNumber && typeof shipment.cteNumber === 'string' && shipment.cteNumber.trim() !== '') {
+    directNum = shipment.cteNumber.trim();
+  } else if (shipment.documents?.cte_number && String(shipment.documents.cte_number).trim() !== '') {
+    directNum = String(shipment.documents.cte_number).trim();
+  }
+
+  if (directNum && directNum.includes('/')) return directNum;
+
+  if (cancelledNumbers.length > 0) {
+    const allNums = [...cancelledNumbers];
+    if (directNum && !allNums.includes(directNum)) allNums.push(directNum);
+    return allNums.join('/');
+  }
+
+  if (directNum) return directNum;
+
+  const compNum = String(
+    (shipment as any).complementarCteNumber ||
+    shipment.documents?.complementar_cte_number ||
+    shipment.documents?.complementarCteNumber ||
+    ''
+  ).trim();
+  if (compNum && compNum !== '-') return compNum;
+
+  const cteDocs =
+    shipment.documents?.['CT-e'] ||
+    shipment.documents?.['CT-E'] ||
+    shipment.documents?.['cte'] ||
+    shipment.documents?.['Cte'] ||
+    shipment.documents?.['Documentação Fiscal'] ||
+    shipment.documents?.['CT-e Complementar'];
+  // Extrai número do nome do arquivo APENAS quando o nome traz explicitamente o número do DACTE/CT-e
+  // (nunca extrai horários HHMMSS como CTe_PDF_20261223_194832.pdf nem índices sequenciais como CTE_1_CARLOS.pdf)
+  const extractSafeFilenameCte = (rawItem: string): string | null => {
+    const decoded = (() => {
+      try { return decodeURIComponent(rawItem); } catch { return rawItem; }
+    })();
+    const fileName = decoded.split('/').pop()?.split('?')[0] || decoded;
+    // Rejeita arquivos genéricos nomeados por data/hora (ex.: CTe_PDF_20261223_194832.pdf)
+    if (/CTe[_-]?PDF[_-]?\d{8}[_-]\d{6}/i.test(fileName)) return null;
+    // Rejeita arquivos nomeados por ordem sequencial + motorista (ex.: CTE_1_CARLOS.pdf, CTE_7_CARLOS.pdf)
+    if (/(?:^|_)CTE[_-]\d{1,2}[_-][A-ZÀ-Ú]/i.test(fileName)) return null;
+
+    const cleanItem = fileName.replace(/CT[-_]?e_\d{10,14}_/i, '').replace(/DACTE_\d{10,14}_/i, '');
+    // Chave de acesso 44 dígitos no nome do arquivo (modelo 57/67)
+    const key44 = cleanItem.match(/(\d{44})/);
+    if (key44 && (key44[1].slice(20, 22) === '57' || key44[1].slice(20, 22) === '67')) {
+      const numFromKey = key44[1].slice(25, 34).replace(/^0+/, '');
+      if (numFromKey) return numFromKey;
+    }
+
+    const match = cleanItem.match(/DACTE[_-]?0*(\d{3,9})(?!\d)/i) ||
+                  cleanItem.match(/(?:^|_)CTE[_-]0*(\d{3,9})\.(?:pdf|xml)$/i);
+    if (match && match[1]) {
+      const numStr = match[1];
+      if (!numStr.startsWith('178') && !numStr.startsWith('179')) return numStr;
+    }
+    return null;
+  };
+
+  if (Array.isArray(cteDocs) && cteDocs.length > 0) {
+    const extractedList: string[] = [];
+    for (const item of cteDocs) {
+      if (typeof item === 'string') {
+        const numStr = extractSafeFilenameCte(item);
+        if (numStr && !extractedList.includes(numStr)) {
+          extractedList.push(numStr);
+        }
+      }
+    }
+    if (extractedList.length > 0) return extractedList.join('/');
+  } else if (typeof cteDocs === 'string' && cteDocs.trim() !== '') {
+    const numStr = extractSafeFilenameCte(cteDocs);
+    if (numStr) return numStr;
+  }
+
+  return '-';
+}
+
+export function hasCteAttached(shipment?: { cteNumber?: string; documents?: any; status?: any } | null): boolean {
+  if (!shipment) return false;
+  if (shipment.cteNumber && typeof shipment.cteNumber === 'string' && shipment.cteNumber.trim() !== '' && shipment.cteNumber.trim() !== '-') {
+    return true;
+  }
+  if (shipment.documents?.cte_number && String(shipment.documents.cte_number).trim() !== '' && String(shipment.documents.cte_number).trim() !== '-') {
+    return true;
+  }
+  const docs = shipment.documents;
+  if (docs && typeof docs === 'object') {
+    for (const [key, val] of Object.entries(docs)) {
+      if (/ct[-_]?e|documentação fiscal/i.test(key)) {
+        if (Array.isArray(val) && val.length > 0) return true;
+        if (typeof val === 'string' && val.trim() !== '') return true;
+      }
+    }
+  }
+  const cteNum = getShipmentCte(shipment);
+  return Boolean(cteNum && cteNum !== '-');
+}
+
+export function isShipmentFaturado(shipment?: { status?: any; cteNumber?: string; documents?: any } | null): boolean {
+  if (!shipment) return false;
+  const statusStr = String(shipment.status || '');
+  if (shipment.status === ShipmentStatus.Cancelado || statusStr === 'Cancelado') return false;
+  if (!isCteApplicableForStatus(shipment.status)) return false;
+  const cteNum = getShipmentCte(shipment);
+  return (cteNum !== '-' && cteNum.trim() !== '') || hasCteAttached(shipment);
+}
+
+export const getShipmentCteNumber = getShipmentCte;
+
+export function getShipmentCteRemetente(shipment?: { documents?: any; [key: string]: any } | null, cargo?: any): string {
+  if (!shipment) return '-';
+  const docs = shipment.documents;
+  if (docs && typeof docs === 'object') {
+    const docRem =
+      docs.cte_remetente ||
+      docs.remetente_cte ||
+      docs.cte_remetente_nome ||
+      docs.remetente_nome ||
+      docs.remetente?.razaoSocial ||
+      docs.remetente?.xNome ||
+      docs.remetente ||
+      docs.cteRemetente ||
+      docs.senderName;
+    if (docRem && typeof docRem === 'string' && docRem.trim() && docRem !== '-') {
+      return docRem.trim().toUpperCase();
+    }
+  }
+  const directRem = (shipment as any).cteRemetente || (shipment as any).cte_remetente || (shipment as any).remetente;
+  if (directRem && typeof directRem === 'string' && directRem.trim() && directRem !== '-') {
+    return directRem.trim().toUpperCase();
+  }
+  if (cargo) {
+    const cargoRem = cargo.originLocation || cargo.loadingCompany || cargo.remetente || cargo.sender;
+    if (cargoRem && typeof cargoRem === 'string' && cargoRem.trim()) {
+      return cargoRem.trim().toUpperCase();
+    }
+  }
+  return '-';
+}
+
+export function getShipmentCiotNumber(shipment?: { id?: string; ciot?: string; ciotNumber?: string; documents?: any } | null): string {
+  if (!shipment) return '-';
+  const sId = shipment.id ? String(shipment.id).trim().toUpperCase() : '';
+  const isInvalid = (val: any) => {
+    if (!val || typeof val !== 'string') return true;
+    const trimmed = val.trim();
+    if (!trimmed || trimmed === '-' || trimmed === 'N/A' || trimmed === 'null' || trimmed === 'undefined') return true;
+    if (sId && trimmed.toUpperCase() === sId) return true;
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:') || trimmed.startsWith('/')) return true;
+    return false;
+  };
+  const normalizeCiot = (val: any): string => {
+    if (isInvalid(val)) return '-';
+    const clean = String(val).trim();
+    if (clean.includes('/')) {
+      const parts = clean.split('/');
+      const prefix = parts[0].trim();
+      const suffix = parts.slice(1).join('/').trim();
+      return suffix ? `${prefix}/${suffix}` : prefix;
+    }
+    const digits = clean.replace(/\D/g, '');
+    if (digits.length === 16) return `${digits.slice(0, 12)}/${digits.slice(12)}`;
+    return clean;
+  };
+
+  const docs = shipment.documents;
+  const explicitCandidates: string[] = [];
+  const docCandidates: string[] = [];
+
+  if (!isInvalid(shipment.ciotNumber)) explicitCandidates.push(String(shipment.ciotNumber).trim());
+  if (!isInvalid(shipment.ciot)) explicitCandidates.push(String(shipment.ciot).trim());
+  if (!isInvalid((shipment as any).ciot_number)) explicitCandidates.push(String((shipment as any).ciot_number).trim());
+
+  if (docs && typeof docs === 'object') {
+    for (const k of ['ciot_number', 'ciotNumber', 'ciot', 'CIOT', 'mdfe_ciot', 'ciot_mdfe', 'mdfeCiot']) {
+      if (!isInvalid(docs[k])) docCandidates.push(String(docs[k]).trim());
+    }
+    for (const [key, val] of Object.entries(docs)) {
+      if (/ciot|carta|contrato|pef/i.test(key)) {
+        if (!isInvalid(val)) docCandidates.push(String(val).trim());
+        const items = Array.isArray(val) ? val : (typeof val === 'string' ? [val] : []);
+        for (const item of items) {
+          if (typeof item === 'string') {
+            const m = item.match(/(\d{3}\.\d{3}\.\d{3}\.\d{3}\/\d{4}|\d{12}\/\d{4}|\d{3}\.\d{3}\.\d{3}\.\d{3}|\b520\d{9,15}\b|\b\d{16}\b|\b\d{12}\b)/i);
+            if (m && m[1] && (!sId || m[1].toUpperCase() !== sId)) docCandidates.push(m[1].trim());
+          }
+        }
+      }
+    }
+  }
+
+  const allCandidates = [...explicitCandidates, ...docCandidates];
+  const candidateWithSlash = allCandidates.find(c => c.includes('/') || c.replace(/\D/g, '').length === 16);
+  if (candidateWithSlash) return normalizeCiot(candidateWithSlash);
+  if (explicitCandidates.length > 0) return normalizeCiot(explicitCandidates[0]);
+  if (docCandidates.length > 0) return normalizeCiot(docCandidates[0]);
+  return '-';
+}
+
+export function getShipmentCteEmissionDate(shipment?: { status?: any; cteEmissionDate?: string; documents?: any } | null): string | null {
+  if (!shipment) return null;
+  if (shipment.cteEmissionDate && typeof shipment.cteEmissionDate === 'string' && shipment.cteEmissionDate.trim() !== '' && shipment.cteEmissionDate.trim() !== '-') {
+    return shipment.cteEmissionDate.trim();
+  }
+  const docs = shipment.documents;
+  if (docs && typeof docs === 'object') {
+    const directFields = [
+      docs.cte_emission_date, docs.cteEmissionDate, docs.data_emissao, docs.dataEmissao,
+      docs.data_hora_emissao, docs.dataHoraEmissao, docs.emission_date, docs.emissionDate, docs.dhEmi, docs.dEmi,
+    ];
+    for (const val of directFields) {
+      if (val && typeof val === 'string' && val.trim() !== '' && val.trim() !== '-') return val.trim();
+    }
+  }
+  if (shipment.status && !isCteApplicableForStatus(shipment.status) && !hasCteAttached(shipment as any)) return null;
+  if (docs && typeof docs === 'object') {
+    for (const [key, val] of Object.entries(docs)) {
+      if (/ct[-_]?e|dacte/i.test(key)) {
+        const items = Array.isArray(val) ? val : [val];
+        for (const item of items) {
+          if (typeof item === 'string') {
+            const matchPt = item.match(/(?:^|\b|_)(\d{1,2})[-_.](\d{1,2})[-_.](\d{4})(?:[-_.\s]*(\d{1,2})[:_.](\d{2}))?/);
+            if (matchPt) {
+              const time = matchPt[4] ? ` ${matchPt[4].padStart(2, '0')}:${matchPt[5]}` : '';
+              return `${matchPt[1].padStart(2, '0')}/${matchPt[2].padStart(2, '0')}/${matchPt[3]}${time}`;
+            }
+            const matchIso = item.match(/(?:^|\b|_)(\d{4})[-_.](\d{1,2})[-_.](\d{1,2})(?:[T\s_-]*(\d{1,2})[:_.](\d{2}))?/);
+            if (matchIso) {
+              const time = matchIso[4] ? ` ${matchIso[4].padStart(2, '0')}:${matchIso[5]}` : '';
+              return `${matchIso[3].padStart(2, '0')}/${matchIso[2].padStart(2, '0')}/${matchIso[1]}${time}`;
+            }
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export function parseDateToYmd(dateStr?: string | null): string | null {
+  if (!dateStr || typeof dateStr !== 'string') return null;
+  const trimmed = dateStr.trim();
+  if (!trimmed || trimmed === '-' || trimmed === '0') return null;
+  const dmy = trimmed.match(/(?:^|\b)(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+  if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  const ymd = trimmed.match(/(?:^|\b)(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+  if (ymd) return `${ymd[1]}-${ymd[2].padStart(2, '0')}-${ymd[3].padStart(2, '0')}`;
+  const dmy2 = trimmed.match(/(?:^|\b)(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2})\b/);
+  if (dmy2) {
+    let year = parseInt(dmy2[3], 10);
+    year = year > 50 ? 1900 + year : 2000 + year;
+    return `${year}-${dmy2[2].padStart(2, '0')}-${dmy2[1].padStart(2, '0')}`;
+  }
+  const parsed = new Date(trimmed);
+  if (!isNaN(parsed.getTime())) return parsed.toISOString().split('T')[0];
+  return null;
+}
+
+export function getShipmentEffectiveDate(shipment?: { status?: any; cteEmissionDate?: string; documents?: any; statusHistory?: any[]; scheduledDate?: string; createdAt?: string } | null): string | null {
+  if (!shipment) return null;
+  const cteEmission = getShipmentCteEmissionDate(shipment);
+  if (cteEmission) {
+    const ymd = parseDateToYmd(cteEmission);
+    if (ymd) return ymd;
+  }
+  const effectiveEntry = shipment.statusHistory?.find((h: any) =>
+    h.status === 'AguardandoNota' || h.status === 'Ag. Nota' || h.status === 'Aguardando Nota'
+  );
+  if (effectiveEntry?.timestamp) return effectiveEntry.timestamp.substring(0, 10);
+  if (shipment.scheduledDate) {
+    return parseDateToYmd(shipment.scheduledDate) || shipment.scheduledDate.substring(0, 10);
+  }
+  if (shipment.createdAt) return shipment.createdAt.substring(0, 10);
+  return null;
+}
+
+export function isStayForShipment(
+  stay?: { shipmentId?: string; shipment_id?: string; plate?: string; driver?: string; invoice?: string; entryDate?: string; date?: string } | null,
+  shipment?: { id?: string; orderId?: string; horsePlate?: string; driverName?: string; nfeNumber?: string; documents?: any; scheduledDate?: string; createdAt?: string } | null
+): boolean {
+  if (!stay || !shipment) return false;
+  const stayShipmentId = stay.shipmentId || (stay as any).shipment_id;
+  if (stayShipmentId && typeof stayShipmentId === 'string' && stayShipmentId.trim() !== '') {
+    const cleanStayId = stayShipmentId.trim().toLowerCase();
+    if (shipment.id && shipment.id.toLowerCase() === cleanStayId) return true;
+    if (shipment.orderId && shipment.orderId.toLowerCase() === cleanStayId) return true;
+    return false;
+  }
+  const stayPlate = stay.plate ? stay.plate.replace(/[^a-zA-Z0-9]/g, '').toUpperCase() : '';
+  const sPlate = shipment.horsePlate ? shipment.horsePlate.replace(/[^a-zA-Z0-9]/g, '').toUpperCase() : '';
+  if (stayPlate && sPlate && stayPlate === sPlate) {
+    const stayYmd = parseDateToYmd(stay.entryDate || stay.date);
+    const shipYmd = getShipmentEffectiveDate(shipment as any) || parseDateToYmd(shipment.scheduledDate) || parseDateToYmd(shipment.createdAt);
+    if (stayYmd && shipYmd && stayYmd.substring(0, 7) !== shipYmd.substring(0, 7)) return false;
+    if (stay.driver && shipment.driverName) {
+      const d1 = stay.driver.toLowerCase().trim();
+      const d2 = shipment.driverName.toLowerCase().trim();
+      return d1.includes(d2) || d2.includes(d1) || d1.split(' ')[0] === d2.split(' ')[0];
+    }
+    return true;
+  }
+  return false;
+}
+
+export function findShipmentForStay<T extends { id?: string; orderId?: string; horsePlate?: string; driverName?: string; nfeNumber?: string; documents?: any; scheduledDate?: string; createdAt?: string }>(
+  stay?: { shipmentId?: string; plate?: string; invoice?: string; driver?: string; date?: string } | null,
+  shipments?: T[] | null
+): T | null {
+  if (!stay || !shipments || shipments.length === 0) return null;
+  if (stay.shipmentId && typeof stay.shipmentId === 'string' && stay.shipmentId.trim() !== '') {
+    const cleanId = stay.shipmentId.trim().toLowerCase();
+    const directMatch = shipments.find(s => (s.id && s.id.toLowerCase() === cleanId) || (s.orderId && s.orderId.toLowerCase() === cleanId));
+    if (directMatch) return directMatch;
+  }
+  const stayPlate = stay.plate ? stay.plate.replace(/[^a-zA-Z0-9]/g, '').toUpperCase() : '';
+  if (stayPlate) {
+    const matching = shipments.filter(s => (s.horsePlate || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase() === stayPlate);
+    if (matching.length === 1) return matching[0];
+    if (matching.length > 1) return matching[0];
+  }
+  return null;
+}
+
+export function getStayEffectiveDate(
+  stay?: { shipmentId?: string; plate?: string; invoice?: string; driver?: string; date?: string } | null,
+  shipments?: any[] | null
+): string | null {
+  if (!stay) return null;
+  if (shipments && shipments.length > 0) {
+    const linked = findShipmentForStay(stay, shipments);
+    if (linked) {
+      const eff = getShipmentEffectiveDate(linked);
+      if (eff) return eff;
+    }
+  }
+  if (stay.date) return parseDateToYmd(stay.date) || String(stay.date).substring(0, 10);
+  return null;
+}
+
+export function getCargoMapUrl(
+  type: 'origin' | 'destination' | 'route',
+  cargo?: {
+    origin?: string;
+    originLocation?: string;
+    originMapLink?: string;
+    originCoords?: { lat: number; lng: number };
+    destination?: string;
+    destinationLocation?: string;
+    destinationMapLink?: string;
+    destinationCoords?: { lat: number; lng: number };
+  } | null
+): string | null {
+  if (!cargo) return null;
+  if (type === 'origin') {
+    if (cargo.originMapLink?.trim()) return cargo.originMapLink.trim();
+    if (cargo.originCoords?.lat && cargo.originCoords?.lng) return `https://www.google.com/maps/search/?api=1&query=${cargo.originCoords.lat},${cargo.originCoords.lng}`;
+    const q = [cargo.originLocation, cargo.origin].filter(Boolean).join(', ').trim();
+    return q ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}` : null;
+  }
+  if (type === 'destination') {
+    if (cargo.destinationMapLink?.trim()) return cargo.destinationMapLink.trim();
+    if (cargo.destinationCoords?.lat && cargo.destinationCoords?.lng) return `https://www.google.com/maps/search/?api=1&query=${cargo.destinationCoords.lat},${cargo.destinationCoords.lng}`;
+    const q = [cargo.destinationLocation, cargo.destination].filter(Boolean).join(', ').trim();
+    return q ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}` : null;
+  }
+  const orig = cargo.originMapLink?.trim() || (cargo.originCoords?.lat ? `${cargo.originCoords.lat},${cargo.originCoords.lng}` : [cargo.originLocation, cargo.origin].filter(Boolean).join(', ').trim());
+  const dest = cargo.destinationMapLink?.trim() || (cargo.destinationCoords?.lat ? `${cargo.destinationCoords.lat},${cargo.destinationCoords.lng}` : [cargo.destinationLocation, cargo.destination].filter(Boolean).join(', ').trim());
+  return orig && dest ? `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(orig)}&destination=${encodeURIComponent(dest)}` : null;
+}
+
+export function normalizeWeightTonnage(raw: number | string | undefined | null): number {
+  if (raw === undefined || raw === null || raw === '') return 0;
+  const num = typeof raw === 'string' ? parseFloat(raw.replace(/[^\d.,]/g, '').replace(',', '.')) : Number(raw);
+  if (isNaN(num) || num <= 0) return 0;
+  let val = num;
+  if (val >= 1000000) val = val / 1000000;
+  else if (val >= 1000) val = val / 1000;
+  return Number(val.toFixed(2));
+}
+
+export type FinancialPeriodFilter = 'hoje' | 'semana' | 'mes' | 'ano';
+export type StandardPeriodFilter = 'todos' | 'ano' | 'hoje' | 'semana' | 'mes' | 'mes_anterior' | 'personalizado';
+
+export interface FinancialDateRange {
+  startDate: string;
+  endDate: string;
+}
+
+export function toLocalYmd(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function getFinancialPeriodRange(filter: FinancialPeriodFilter, refDate: Date = new Date()): FinancialDateRange {
+  const y = refDate.getFullYear();
+  const m = refDate.getMonth();
+  const d = refDate.getDate();
+  switch (filter) {
+    case 'hoje': {
+      const todayStr = toLocalYmd(refDate);
+      return { startDate: todayStr, endDate: todayStr };
+    }
+    case 'semana': {
+      const dayOfWeek = refDate.getDay();
+      return { startDate: toLocalYmd(new Date(y, m, d - dayOfWeek)), endDate: toLocalYmd(new Date(y, m, d + (6 - dayOfWeek))) };
+    }
+    case 'mes':
+      return { startDate: toLocalYmd(new Date(y, m, 1)), endDate: toLocalYmd(new Date(y, m + 1, 0)) };
+    case 'ano':
+      return { startDate: toLocalYmd(new Date(y, 0, 1)), endDate: toLocalYmd(new Date(y, 11, 31)) };
+  }
+}
+
+export function getStandardPeriodRange(
+  filter: StandardPeriodFilter,
+  customStart?: string | null,
+  customEnd?: string | null,
+  refDate: Date = new Date()
+): { startDate: string | null; endDate: string | null } {
+  const y = refDate.getFullYear();
+  const m = refDate.getMonth();
+  switch (filter) {
+    case 'todos':
+      return { startDate: null, endDate: null };
+    case 'mes_anterior':
+      return { startDate: toLocalYmd(new Date(y, m - 1, 1)), endDate: toLocalYmd(new Date(y, m, 0)) };
+    case 'personalizado':
+      return { startDate: customStart || null, endDate: customEnd || null };
+    case 'hoje':
+    case 'semana':
+    case 'mes':
+    case 'ano':
+      return getFinancialPeriodRange(filter, refDate);
+  }
+}
+
+export {
+  COMMISSION_ELIGIBLE_STATUSES,
+  END_OF_MONTH_TRANSIT_STATUSES,
+  getShipmentEffectiveYmd,
+  isShipmentLoadedAtEndOfMonth,
+  isShipmentEligibleByEndOfMonthException,
+  isShipmentEligibleForCommission,
+  canViewPredictedCommission,
+  isShipmentPredictedForCommission,
+} from './utils/financialCalculations';
 

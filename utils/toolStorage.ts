@@ -28,10 +28,25 @@ export interface StayRecord {
   approvedValue?: number;
   driverPaidValue?: number;
   cteUrl?: string;
+  cteNumber?: string;
   paymentProofUrl?: string;
   status?: string;
   shipmentId?: string;
   date: string; // = created_at, para compatibilidade com o histórico
+}
+
+export function extractCteNumberFromStay(stay?: StayRecord | null): string | null {
+  if (!stay) return null;
+  if (stay.cteNumber && stay.cteNumber.trim()) return stay.cteNumber.trim();
+  const candidates = [stay.cteUrl, stay.invoice].filter(Boolean) as string[];
+  for (const raw of candidates) {
+    const clean = String(raw).replace(/CT[-_]?e_\d{10,14}_/i, '').replace(/DACTE_\d{10,14}_/i, '');
+    const m = clean.match(/DACTE_(\d{1,8})/i) || clean.match(/(?:^|_)CTE[_-]?(\d{1,8})/i) || clean.match(/\b(\d{4,8})\b/);
+    if (m && m[1] && !m[1].startsWith('178') && !m[1].startsWith('179')) {
+      return m[1];
+    }
+  }
+  return null;
 }
 
 export interface QuoteRecord {

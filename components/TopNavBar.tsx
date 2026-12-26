@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import type { Page, User, ProfilePermissions, Ticket } from '../types';
 import { UserProfile, TicketStatus } from '../types';
-import { can } from '../auth';
+import { can, canAccessFinancialModule } from '../auth';
 import { DashboardIcon } from './icons/DashboardIcon';
 import { ClientsIcon } from './icons/ClientsIcon';
 import { TruckIcon } from './icons/TruckIcon';
@@ -23,7 +23,7 @@ import { ArchiveIcon } from './icons/ArchiveIcon';
 import { ToolIcon } from './icons/ToolIcon';
 import { CalculatorIcon } from './icons/CalculatorIcon';
 import { InfoIcon } from './icons/InfoIcon';
-import { Menu as MenuIcon, X as XIcon, Activity, Sun, Moon, Sparkles, MapPin } from 'lucide-react';
+import { Menu as MenuIcon, X as XIcon, Activity, Sun, Moon, Sparkles, MapPin, MessageSquare, Mail } from 'lucide-react';
 import { LATEST_SYSTEM_RELEASE } from '../utils/systemUpdates';
 import DriverLocationTracker from './DriverLocationTracker';
 
@@ -76,6 +76,7 @@ const navItems: NavItem[] = [
         { id: 'shippers-receivers', label: 'Expedidor/Recebedor', icon: MapPin },
     ]
   },
+  { id: 'financial', label: 'Financeiro', icon: DollarSignIcon },
   { id: 'reports', label: 'Relatórios', icon: ChartIcon },
   {
     id: 'ferramentas',
@@ -83,6 +84,8 @@ const navItems: NavItem[] = [
     icon: ToolIcon,
     children: [
       { id: 'operational-intelligence', label: 'Inteligência Operacional', icon: ChartIcon },
+      { id: 'whatsapp', label: 'Mensageiro WhatsApp', icon: MessageSquare },
+      { id: 'corporate-email', label: 'E-mail Corporativo', icon: Mail },
       { id: 'layover-calculator', label: 'Cálculo de Estadias', icon: CalculatorIcon },
       { id: 'freight-quote', label: 'Cotação de Frete', icon: MapIcon },
       { id: 'tools-history', label: 'Histórico', icon: HistoryIcon },
@@ -138,6 +141,10 @@ const TopNavBar: React.FC<TopNavBarProps> = ({
               acc.push({ ...item, children: allowedChildren });
             }
           }
+          return acc;
+        }
+
+        if (item.id === 'financial' && !canAccessFinancialModule(user)) {
           return acc;
         }
 

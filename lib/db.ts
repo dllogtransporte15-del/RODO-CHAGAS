@@ -355,6 +355,8 @@ export const toCargo = (row: any): Cargo => {
     salespersonName: row.salesperson_name,
     salespersonCommissionPerTon: Number(row.salesperson_commission_per_ton),
     branchId: row.branch_id,
+    billingBranchKey: metaExtra.billingBranchKey || undefined,
+    autoEmailConfig: metaExtra.autoEmailConfig || undefined,
     recipientClient: recipientClient,
   };
 };
@@ -364,6 +366,8 @@ const fromCargo = (c: Cargo | Omit<Cargo, 'id'>) => {
   const hasExtraMeta =
     !!c.recipientClient ||
     !!c.supervisorId ||
+    !!c.billingBranchKey ||
+    !!c.autoEmailConfig ||
     c.driverFreightValuePerTonPJ !== undefined ||
     c.driverFreightValuePerTonPF !== undefined ||
     c.fixedDriverFreightPJ !== undefined ||
@@ -377,6 +381,8 @@ const fromCargo = (c: Cargo | Omit<Cargo, 'id'>) => {
       description: JSON.stringify({
         recipientClient: c.recipientClient,
         supervisorId: c.supervisorId,
+        billingBranchKey: c.billingBranchKey,
+        autoEmailConfig: c.autoEmailConfig,
         driverFreightValuePerTonPJ: c.driverFreightValuePerTonPJ,
         driverFreightValuePerTonPF: c.driverFreightValuePerTonPF,
         fixedDriverFreightPJ: c.fixedDriverFreightPJ,
@@ -489,6 +495,8 @@ export const toShipment = (row: any): Shipment => {
   scheduledTime: row.scheduled_time,
   arrivalTime: row.arrival_time,
   documents: row.documents || {},
+  cteNumber: row.documents?.cte_number ? String(row.documents.cte_number).trim() : undefined,
+  cteEmissionDate: row.documents?.cte_emission_date ? String(row.documents.cte_emission_date).trim() : undefined,
   history: rawHistory.filter((h: any) => h.id !== 'meta_shipment_extra'),
   createdAt: row.created_at,
   createdById: row.created_by_id,

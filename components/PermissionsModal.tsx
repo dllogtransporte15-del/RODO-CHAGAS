@@ -31,6 +31,17 @@ const PAGE_NAMES: Record<Page, string> = {
   'shipment-history': 'Histórico de Embarques',
   'load-history': 'Histórico de Cargas',
   'financial': 'Financeiro',
+  'financial-payables': 'Financeiro — Contas a Pagar',
+  'financial-receivables': 'Financeiro — Contas a Receber',
+  'financial-invoices': 'Financeiro — Notas Fiscais',
+  'financial-ofx': 'Financeiro — Conciliação OFX',
+  'financial-treasury': 'Financeiro — Gestão / Tesouraria',
+  'financial-result-1': 'Financeiro — 1º Resultado',
+  'financial-result-2': 'Financeiro — 2º Resultado',
+  'financial-result-3': 'Financeiro — 3º Resultado',
+  'financial-control-shipments': 'Financeiro — Controladoria Embarques',
+  'financial-control-banking': 'Financeiro — Controladoria Bancária',
+  'financial-control-fiscal': 'Financeiro — Controladoria Fiscal',
   'reports': 'Relatórios',
   'operational-loads': 'Oportunidades de Carga',
   'operational-map': 'Mapa Operacional',
@@ -45,16 +56,19 @@ const PAGE_NAMES: Record<Page, string> = {
   'branches': 'Filiais',
   'system-monitor': 'Monitoramento do Sistema',
   'operational-intelligence': 'Inteligência Operacional',
+  'whatsapp': 'Mensageiro WhatsApp',
+  'messenger': 'Mensageiro WhatsApp',
+  'corporate-email': 'E-mail Corporativo',
+  'webmail-window': 'Webmail Corporativo',
 };
 
 const CATEGORIES = [
   { name: 'Painel Principal', pages: ['dashboard'] as Page[] },
   { name: 'Operacional', pages: ['loads', 'shipments', 'operational-map', 'shipment-history', 'load-history', 'operational-loads'] as Page[] },
-  { name: 'Financeiro', pages: ['financial', 'commissions'] as Page[] },
   { name: 'Relatórios', pages: ['reports'] as Page[] },
   { name: 'Cadastros', pages: ['clients', 'owners', 'embarcadores', 'drivers', 'vehicles', 'products', 'shippers-receivers', 'users-register', 'branches'] as Page[] },
   { name: 'Configurações', pages: ['appearance'] as Page[] },
-  { name: 'Ferramentas', pages: ['operational-intelligence', 'layover-calculator', 'freight-quote', 'ai-assistant', 'freight-offers-history', 'tools-history', 'system-monitor'] as Page[] },
+  { name: 'Ferramentas', pages: ['operational-intelligence', 'layover-calculator', 'freight-quote', 'ai-assistant', 'freight-offers-history', 'tools-history', 'whatsapp', 'corporate-email', 'system-monitor'] as Page[] },
 ];
 
 const READ_ONLY_PAGES = [

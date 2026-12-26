@@ -26,6 +26,7 @@ import MultiSelectDropdown from '../MultiSelectDropdown';
 import ShipmentDetailsModal from '../ShipmentDetailsModal';
 
 import { resolveShipmentRequesterId, getShipmentRequesterUser } from '../../utils/shipperUtils';
+import { calculateSupervisionCommissionsMap } from '../../utils/commissionCalculator';
 
 interface ShipperReportProps {
   shipments: Shipment[];
@@ -170,6 +171,11 @@ const ShipperReport: React.FC<ShipperReportProps> = ({ shipments, cargos, client
 
     const cargoMap = useMemo(() => new Map(cargos.map(c => [c.id, c])), [cargos]);
 
+    const supervisionStatsMap = useMemo(
+      () => calculateSupervisionCommissionsMap(shipments, cargos, users, stays),
+      [shipments, cargos, users, stays]
+    );
+
     const getEmbarcadorId = (s: Shipment) => resolveShipmentRequesterId(s, users);
 
     // Identifica os IDs dos membros da equipe do usuário logado
@@ -208,15 +214,16 @@ const ShipperReport: React.FC<ShipperReportProps> = ({ shipments, cargos, client
         return shipperIds.map(shipperId => {
             const shipperUser = users.find(u => u.id === shipperId);
             const shipperShipments = shipments.filter(s => resolveShipmentRequesterId(s, users) === shipperId);
+
+            const isShipperRole =
+              !shipperUser?.profile ||
+              shipperUser.profile === UserProfile.Embarcador ||
+              shipperUser.profile === UserProfile.AgenciadorEmbarque;
+            const supervisionEntry = !isShipperRole ? supervisionStatsMap.get(shipperId) : undefined;
           
-            const isPctModel = shipperUser?.shipperCommissionType === 'net_profit_pct' && (shipperUser.shipperCommissionPercentage ?? 0) > 0;
+            const isPctModel = isShipperRole && shipperUser?.shipperCommissionType === 'net_profit_pct' && (shipperUser.shipperCommissionPercentage ?? 0) > 0;
             const shipperPct = Number(shipperUser?.shipperCommissionPercentage ?? 0);
             const isBranchScope = shipperUser?.shipperCommissionScope === 'branch' || !!shipperUser?.shipperCommissionBranchId;
-            const branchLeader = isBranchScope
-              ? (shipperUser?.leaderId ? users.find(u => u.id === shipperUser.leaderId) : undefined) ||
-                users.find(u => u.profile === UserProfile.AgenciadorLider && u.branchId === shipperUser?.shipperCommissionBranchId)
-              : undefined;
-            const leaderRate = branchLeader?.leaderProfitCommissionRate ?? 25;
             const ratePerTon = shipperUser?.shipperCommissionPerTon ?? 2;
 
             const stats = shipperShipments.reduce((acc, shipment) => {
@@ -258,30 +265,56 @@ const ShipperReport: React.FC<ShipperReportProps> = ({ shipments, cargos, client
                 return acc;
             }, { efetivados: 0, finalizado: 0, cancelado: 0, emAndamento: 0, effectiveTonnage: 0, commission: 0 });
             
-            if (!isPctModel) {
-              stats.commission = stats.effectiveTonnage * ratePerTon;
+            let commissionLabel: string;
+            let commissionTitle: string;
+            let commissionSubtitle: string;
+
+            if (!isShipperRole) {
+              // Perfis não-"Embarcador" (ex.: Gestor GO, Supervisor, Admin, Diretor):
+              // utiliza o valor exato da comissão conforme o Relatório Supervisão
+              stats.commission = supervisionEntry ? Number(supervisionEntry.commission.toFixed(2)) : 0;
+
+              if (shipperUser?.profile === UserProfile.Supervisor) {
+                commissionLabel = 'Supervisor (3,0% s/ Lucro)';
+                commissionTitle = 'Comissão Supervisor (3%)';
+                commissionSubtitle = 'Conforme Relatório Supervisão';
+              } else if (shipperUser?.profile === UserProfile.AgenciadorLider) {
+                const tRate = supervisionEntry?.teamRate ?? (shipperUser.leaderProfitCommissionRate ?? 25);
+                const eRate = supervisionEntry?.externalRate ?? (shipperUser.leaderRevenueCommissionRate ?? 1.5);
+                commissionLabel = `Gestor GO (${tRate}% / ${eRate}%)`;
+                commissionTitle = 'Comissão Gestor GO';
+                commissionSubtitle = `Equipe ${tRate}% + Com. ${eRate}% (Supervisão)`;
+              } else {
+                commissionLabel = 'Conforme Relatório Supervisão';
+                commissionTitle = 'Comissão (Supervisão)';
+                commissionSubtitle = 'Sem comissão de embarcador';
+              }
+            } else {
+              if (!isPctModel) {
+                stats.commission = stats.effectiveTonnage * ratePerTon;
+              }
+
+              const branchName = shipperUser?.shipperCommissionBranchId
+                ? branches.find(b => b.id === shipperUser.shipperCommissionBranchId)?.name
+                : undefined;
+              commissionLabel = isPctModel
+                ? (isBranchScope
+                    ? `${shipperPct}% s/ Lucro (${branchName || 'Filial'})`
+                    : `${shipperPct}% s/ Lucro (Matriz)`)
+                : `R$ ${ratePerTon.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/ton`;
+
+              const formattedRateShort = ratePerTon % 1 !== 0
+                ? ratePerTon.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                : ratePerTon.toString();
+              const formattedRateFull = ratePerTon.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+              commissionTitle = isPctModel
+                ? `Comissão (${shipperPct}%)`
+                : `Comissão (R$ ${formattedRateShort}/t)`;
+              commissionSubtitle = isPctModel
+                ? (isBranchScope ? `s/ Lucro (${branchName || 'Filial'})` : 's/ Lucro (Matriz)')
+                : `R$ ${formattedRateFull} / t efetivada`;
             }
-
-            const branchName = shipperUser?.shipperCommissionBranchId
-              ? branches.find(b => b.id === shipperUser.shipperCommissionBranchId)?.name
-              : undefined;
-            const commissionLabel = isPctModel
-              ? (isBranchScope
-                  ? `${shipperPct}% s/ Lucro (${branchName || 'Filial'})`
-                  : `${shipperPct}% s/ Lucro (Matriz)`)
-              : `R$ ${ratePerTon.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/ton`;
-
-            const formattedRateShort = ratePerTon % 1 !== 0
-              ? ratePerTon.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-              : ratePerTon.toString();
-            const formattedRateFull = ratePerTon.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-            const commissionTitle = isPctModel
-              ? `Comissão (${shipperPct}%)`
-              : `Comissão (R$ ${formattedRateShort}/t)`;
-            const commissionSubtitle = isPctModel
-              ? (isBranchScope ? `s/ Lucro (${branchName || 'Filial'})` : 's/ Lucro (Matriz)')
-              : `R$ ${formattedRateFull} / t efetivada`;
 
             return {
                 id: shipperId,
@@ -297,7 +330,7 @@ const ShipperReport: React.FC<ShipperReportProps> = ({ shipments, cargos, client
             if (stat.name.trim().toLowerCase() === 'embarcador' && stat.total === 0) return false;
             return stat.total > 0;
         }).sort((a, b) => b.total - a.total);
-    }, [shipments, users, isRestrictedAgent, allowedTeamIds]);
+    }, [shipments, cargos, users, stays, branches, cargoMap, supervisionStatsMap, isRestrictedAgent, allowedTeamIds]);
 
     const filteredOperatorStats = useMemo(() => {
         if (!searchTerm.trim()) return operatorStats;

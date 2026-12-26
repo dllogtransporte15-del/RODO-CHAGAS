@@ -6,8 +6,9 @@ import { useDatabase } from './hooks/useDatabase';
 import type { Client, Owner, Driver, Vehicle, Product, Cargo, Shipment, User, Page, ProfilePermissions, HistoryLog, Ticket, TicketHistory, ShipmentLock, Branch, FreightOffer } from './types';
 import { CargoStatus, ShipmentStatus, UserProfile, TicketStatus, TicketPriority, DriverClassification, VehicleSetType, VehicleBodyType, REQUIRED_DOCUMENT_MAP, OwnerType, FreightOfferStatus, FreightPricingType, DailyScheduleType } from './types';
 import { formatId } from './utils';
+import { extractCteNumbersFromShipmentFiles } from './utils/ctePdfExtractor';
 import { formatCPF } from './utils/formatters';
-import { INITIAL_PERMISSIONS, can, hasFeature } from './auth';
+import { INITIAL_PERMISSIONS, can, hasFeature, canAccessFinancialModule } from './auth';
 import { useToast } from './hooks/useToast';
 
 // Page Imports
@@ -25,7 +26,10 @@ const VehiclesPage = React.lazy(() => import('./pages/VehiclesPage'));
 const ProductsPage = React.lazy(() => import('./pages/ProductsPage'));
 const ShippersReceiversPage = React.lazy(() => import('./pages/ShippersReceiversPage'));
 const OperationalMapPage = React.lazy(() => import('./pages/OperationalMapPage'));
-const CommissionsPage = React.lazy(() => import('./pages/CommissionsPage'));
+const FinancialPage = React.lazy(() => import('./pages/FinancialPage').then(m => ({ default: m.FinancialPage })));
+const WhatsAppManagementPage = React.lazy(() => import('./pages/WhatsAppManagementPage'));
+const CorporateEmailPage = React.lazy(() => import('./pages/CorporateEmailPage').then(m => ({ default: m.CorporateEmailPage })));
+const WebmailWindowPage = React.lazy(() => import('./pages/WebmailWindowPage').then(m => ({ default: m.WebmailWindowPage })));
 const ReportsPage = React.lazy(() => import('./pages/ReportsPage'));
 const UsersPage = React.lazy(() => import('./pages/UsersPage'));
 const AppearancePage = React.lazy(() => import('./pages/AppearancePage'));
@@ -47,6 +51,8 @@ import PasswordChangeModal from './components/PasswordChangeModal';
 import SelectEmbarcadorModal from './components/SelectEmbarcadorModal';
 import SystemUpdateModal from './components/SystemUpdateModal';
 import { shouldShowUpdateModal } from './utils/systemUpdates';
+import { dispatchShipmentStatusTransitionWhatsApp } from './services/shipmentWhatsAppAutomation';
+import { dispatchShipmentStatusTransitionEmail } from './services/shipmentEmailAutomation';
 
 import {
   upsertClient, upsertOwner, upsertDriver, upsertVehicle, upsertCargo, insertCargo,
@@ -1430,7 +1436,7 @@ const App: React.FC = () => {
           const urlParts = url.split('/');
           fileName = decodeURIComponent(urlParts[urlParts.length - 1].split('_').slice(2).join('_'));
           
-          updatedDocuments[category] = updatedDocuments[category].filter(u => u !== url);
+          updatedDocuments[category] = updatedDocuments[category].filter((u: any) => u !== url);
           if (updatedDocuments[category].length === 0) {
             delete updatedDocuments[category];
           }
@@ -1561,6 +1567,26 @@ const App: React.FC = () => {
         }
         const existingDocs = updatedDocuments[docType] || [];
         updatedDocuments[docType] = [...existingDocs, ...newDocUrls];
+
+        // Extração automática do número real do CT-e a partir do PDF/XML anexado
+        if (/^ct[-_]?e$|^documenta[çc][ãa]o fiscal$/i.test(docType.trim())) {
+          try {
+            const cteInfo = await extractCteNumbersFromShipmentFiles(files);
+            if (cteInfo.cteNumber) {
+              const prevNums = String(updatedDocuments.cte_number || '')
+                .split('/')
+                .map((s: string) => s.trim())
+                .filter(Boolean);
+              const mergedNums = Array.from(new Set([...prevNums, ...cteInfo.cteNumbers]));
+              updatedDocuments.cte_number = mergedNums.join('/');
+            }
+            if (cteInfo.emissionDate && !updatedDocuments.cte_emission_date) {
+              updatedDocuments.cte_emission_date = cteInfo.emissionDate;
+            }
+          } catch (extractErr) {
+            console.warn('[handleUpdateShipmentAttachment] Aviso ao extrair número do CT-e do PDF:', extractErr);
+          }
+        }
       }
     } catch (error) {
       console.error('Erro ao fazer upload dos anexos:', error);
@@ -1737,6 +1763,54 @@ const App: React.FC = () => {
       }
     }
 
+    // 5b. Automações de WhatsApp e E-mail Corporativo na transição de status (assíncrono / não-bloqueante)
+    if (!isStatusSame) {
+      const targetCargo = updatedCargo || cargos.find(c => c.id === updatedShipment.cargoId);
+      const targetClient = targetCargo ? clients.find(c => c.id === targetCargo.clientId) : undefined;
+      const targetDriver = drivers.find(
+        d =>
+          (updatedShipment.driverCpf && d.cpf?.replace(/\D/g, '') === updatedShipment.driverCpf.replace(/\D/g, '')) ||
+          (updatedShipment.driverName && d.name?.trim().toLowerCase() === updatedShipment.driverName.trim().toLowerCase())
+      );
+
+      dispatchShipmentStatusTransitionWhatsApp({
+        shipment: updatedShipment,
+        cargo: targetCargo,
+        client: targetClient,
+        driver: targetDriver,
+        drivers,
+        user: currentUser,
+        previousStatus: originalShipment.status,
+        targetStatus: nextStatus,
+        newUploadedDocuments: updatedDocuments,
+      }).catch(waErr => {
+        console.warn('[WhatsApp Automation] Erro não-bloqueante na transição de status:', waErr);
+      });
+
+      dispatchShipmentStatusTransitionEmail({
+        shipment: updatedShipment,
+        cargo: targetCargo,
+        client: targetClient,
+        clients,
+        products,
+        vehicles,
+        user: currentUser,
+        previousStatus: originalShipment.status,
+        targetStatus: nextStatus,
+        newUploadedDocuments: updatedDocuments,
+      })
+        .then(res => {
+          if (res.triggered && !res.error) {
+            showToast(`E-mail automático enviado (${res.label || 'Notificação'}) para ${res.recipientsCount || 1} destinatário(s).`, 'success');
+          } else if (res.triggered && res.error) {
+            console.warn('[Email Automation] Falha no disparo automático:', res.error);
+          }
+        })
+        .catch(mailErr => {
+          console.warn('[Email Automation] Erro não-bloqueante na transição de status:', mailErr);
+        });
+    }
+
     if (createdTicket) {
       try {
         await upsertTicket(createdTicket);
@@ -1774,7 +1848,11 @@ const App: React.FC = () => {
     }
   };
 
-  const handleUpdateShipmentData = async (shipmentId: string, data: Partial<Shipment>) => {
+  const handleUpdateShipmentData = async (
+    shipmentId: string,
+    data: Partial<Shipment>,
+    options?: { silent?: boolean }
+  ) => {
     const shipmentToUpdate = shipments.find(s => s.id === shipmentId);
     if (!shipmentToUpdate) return;
 
@@ -1798,7 +1876,8 @@ const App: React.FC = () => {
       }
     });
 
-    if (changes.length === 0) return;
+    const hasAdditionalFieldUpdates = Object.keys(data).some(k => !fieldsToTrack.includes(k as keyof Shipment));
+    if (changes.length === 0 && !hasAdditionalFieldUpdates) return;
 
     let updatedDriverFreight = shipmentToUpdate.driverFreightValue;
     let updatedCargo: Cargo | undefined;
@@ -1852,7 +1931,9 @@ const App: React.FC = () => {
       ...shipmentToUpdate, 
       ...data, 
       driverFreightValue: updatedDriverFreight,
-      history: [...shipmentToUpdate.history, createHistoryLog(`Dados do embarque corrigidos: ${changes.join(' ')}`)] 
+      history: changes.length > 0
+        ? [...shipmentToUpdate.history, createHistoryLog(`Dados do embarque corrigidos: ${changes.join(' ')}`)]
+        : shipmentToUpdate.history
     };
 
     setShipments((prev: Shipment[]) => prev.map(s => s.id === shipmentId ? updatedShipment : s));
@@ -1863,10 +1944,14 @@ const App: React.FC = () => {
     try {
       await upsertShipment(updatedShipment);
       if (updatedCargo) await upsertCargo(updatedCargo);
-      showToast('Dados do embarque atualizados com sucesso!', 'success');
+      if (!options?.silent) {
+        showToast('Dados do embarque atualizados com sucesso!', 'success');
+      }
     } catch (err) {
       console.error('Erro ao atualizar dados do embarque:', err);
-      showToast('Erro ao salvar alterações no banco de dados.', 'error');
+      if (!options?.silent) {
+        showToast('Erro ao salvar alterações no banco de dados.', 'error');
+      }
     }
   };
 
@@ -2991,7 +3076,11 @@ const App: React.FC = () => {
           <Route path="/shipments" element={<ShipmentsPage shipments={visibleShipments} cargos={cargos} clients={clients} products={products} drivers={drivers} vehicles={vehicles} currentUser={currentUser} profilePermissions={profilePermissions} users={users} onUpdateAttachment={handleUpdateShipmentAttachment} onAddAttachments={handleAddShipmentAttachments} onUpdatePrice={handleUpdateShipmentPrice} onConfirmCancel={handleConfirmCancelShipment} onUpdateAnttAndBankDetails={handleUpdateShipmentAnttAndBankDetails} onMarkArrival={handleMarkArrival} onTransferShipment={handleTransferShipment} onDeleteShipment={handleDeleteShipment} onRevertStatus={handleRevertShipmentStatus} onUpdateScheduledDateTime={handleUpdateScheduledDateTime} onUpdateShipmentData={handleUpdateShipmentData} onDeleteAttachment={handleDeleteShipmentAttachment} onSwapCargo={handleSwapCargo} onApproveShipment={handleApproveShipment} activeLocks={activeLocks} onModalStateChange={setIsAnyModalOpen} companyLogo={companyLogo} stays={stays} tickets={tickets} />} />
           <Route path="/operational-loads" element={<OperationalLoadsPage loads={inProgressLoads} clients={clients} products={products} drivers={drivers} vehicles={vehicles} onCreateShipment={handleCreateShipment} onSaveLoad={handleSaveLoad} onReactivateLoad={handleReactivateLoad} onSuspendLoad={handleSuspendLoad} currentUser={currentUser} profilePermissions={profilePermissions} shipments={visibleShipments} allShipments={shipments} users={users} onDeleteLoad={handleDeleteCargo} onUpdatePrice={handleUpdateShipmentPrice} onRequestLoadOrder={handleRequestLoadOrder} onModalStateChange={setIsAnyModalOpen} onDeleteAttachment={handleDeleteShipmentAttachment} branches={branches} stays={stays} tickets={tickets} onUpdateAttachment={handleUpdateShipmentAttachment} onAddAttachments={handleAddShipmentAttachments} onLogout={handleLogout} companyLogo={companyLogo} />} />
           <Route path="/operational-map" element={<OperationalMapPage cargos={cargos} shipments={shipments} clients={clients} products={products} drivers={drivers} vehicles={vehicles} onCreateShipment={handleCreateShipment} currentUser={currentUser} users={users} onModalStateChange={setIsAnyModalOpen} onDeleteAttachment={handleDeleteShipmentAttachment} companyLogo={companyLogo} />} />
-          <Route path="/financial" element={<CommissionsPage shipments={visibleShipments} cargos={cargos} users={users} stays={stays} clients={clients} currentUser={currentUser} companyLogo={companyLogo} />} />
+          <Route path="/financial" element={!canAccessFinancialModule(currentUser) ? <Navigate to="/" replace /> : <FinancialPage shipments={visibleShipments} cargos={cargos} clients={clients} users={users} currentUser={currentUser} branches={branches} products={products} vehicles={vehicles} owners={owners} stays={stays} profilePermissions={profilePermissions} onUpdateShipmentData={handleUpdateShipmentData} />} />
+          <Route path="/commissions" element={<Navigate to="/reports" replace />} />
+          <Route path="/whatsapp" element={!can('read', currentUser, 'whatsapp', profilePermissions) ? <Navigate to="/" replace /> : <WhatsAppManagementPage currentUser={currentUser} />} />
+          <Route path="/messenger" element={!can('read', currentUser, 'whatsapp', profilePermissions) ? <Navigate to="/" replace /> : <WhatsAppManagementPage currentUser={currentUser} />} />
+          <Route path="/corporate-email" element={!can('read', currentUser, 'corporate-email', profilePermissions) ? <Navigate to="/" replace /> : <CorporateEmailPage currentUser={currentUser} users={users} companyLogo={companyLogo} clients={clients} branches={branches} profilePermissions={profilePermissions} />} />
           <Route path="/reports" element={!can('read', currentUser, 'reports', profilePermissions) ? <Navigate to="/" replace /> : <ReportsPage shipments={visibleShipments} embarcadores={visibleEmbarcadores} cargos={cargos} users={users} currentUser={currentUser} clients={clients} branches={branches} stays={stays} companyLogo={companyLogo} products={products} vehicles={vehicles} profilePermissions={profilePermissions} />} />
           <Route path="/users-register" element={<UsersPage users={users} setUsers={setUsers} onSaveUser={handleSaveUser} currentUser={currentUser} profilePermissions={profilePermissions} onSavePermissions={handleSavePermissions} clients={clients} onDeleteUser={handleDeleteUser} branches={branches} onlineUserIds={onlineUserIds} />} />
           <Route path="/appearance" element={<AppearancePage currentLogo={companyLogo} onSaveLogo={handleSaveLogo} currentTheme={themeImage} onSaveTheme={handleSaveThemeImage} themeMode={themeMode} onSaveThemeMode={handleSaveThemeMode} />} />
@@ -3014,6 +3103,14 @@ const App: React.FC = () => {
     return (
       <React.Suspense fallback={<div className="flex items-center justify-center min-h-screen bg-[#F8FAFC]"><div className="w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin"></div></div>}>
         <DownloadAppPage companyLogo={companyLogo} />
+      </React.Suspense>
+    );
+  }
+
+  if (location.pathname === '/webmail-window' && currentUser) {
+    return (
+      <React.Suspense fallback={<div className="flex items-center justify-center min-h-screen bg-slate-950"><div className="w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin"></div></div>}>
+        <WebmailWindowPage currentUser={currentUser} users={users} />
       </React.Suspense>
     );
   }

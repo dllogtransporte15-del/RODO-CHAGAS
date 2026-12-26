@@ -2,7 +2,107 @@
 import type { User, Page, ProfilePermissions, CrudPermissions, FeaturePermissionKey } from './types';
 import { UserProfile } from './types';
 
-const allPages: Page[] = ['dashboard', 'clients', 'owners', 'embarcadores', 'drivers', 'vehicles', 'loads', 'products', 'shippers-receivers', 'shipments', 'financial', 'reports', 'operational-loads', 'operational-map', 'users-register', 'commissions', 'appearance', 'shipment-history', 'load-history', 'layover-calculator', 'freight-quote', 'ai-assistant', 'tools-history', 'branches', 'system-monitor', 'freight-offers-history', 'operational-intelligence'];
+const allPages: Page[] = ['dashboard', 'clients', 'owners', 'embarcadores', 'drivers', 'vehicles', 'loads', 'products', 'shippers-receivers', 'shipments', 'financial', 'financial-payables', 'financial-receivables', 'financial-invoices', 'financial-ofx', 'financial-treasury', 'financial-result-1', 'financial-result-2', 'financial-result-3', 'financial-control-shipments', 'financial-control-banking', 'financial-control-fiscal', 'reports', 'operational-loads', 'operational-map', 'users-register', 'commissions', 'appearance', 'shipment-history', 'load-history', 'layover-calculator', 'freight-quote', 'ai-assistant', 'tools-history', 'branches', 'system-monitor', 'freight-offers-history', 'operational-intelligence', 'whatsapp', 'messenger', 'corporate-email', 'webmail-window'];
+
+export const INTERNAL_JOB_FUNCTIONS = [
+  'Diretor',
+  'Comercial',
+  'Embarcador',
+  'Administrativo',
+  'Financeiro',
+  'Fiscal',
+  'Gerenciamento de Risco',
+] as const;
+
+export function getUserJobFunction(user?: Pick<User, 'name' | 'jobFunction' | 'profile'> | null): string {
+  if (!user) return '';
+  if (user.jobFunction && user.jobFunction.trim()) return user.jobFunction.trim();
+  const profileStr = String((user as any).profile || '');
+  if (profileStr) return profileStr;
+  return '';
+}
+
+export const isDeveloperUser = (user: User | null | undefined): boolean => {
+  if (!user) return false;
+  return (
+    (user.profile as string) === 'Desenvolvedor' ||
+    Boolean(user.email && user.email.toLowerCase() === 'dllogtransporte15@gmail.com') ||
+    Boolean(user.name && user.name.trim().toLowerCase() === 'desenvolvedor')
+  );
+};
+
+export const isDemoUser = (user: User | null | undefined): boolean => {
+  if (!user) return false;
+  return (
+    (user.profile as string) === 'Demo' ||
+    (user.profile as string) === 'Demonstração' ||
+    Boolean(user.email && user.email.toLowerCase() === 'demo@demo.com') ||
+    Boolean(user.name && user.name.toUpperCase().includes('DEMONSTRA')) ||
+    Boolean(user.name && user.name.trim().toUpperCase() === 'DEMO')
+  );
+};
+
+export const isAdminUser = (user: User | null | undefined): boolean => {
+  if (!user) return false;
+  return (
+    user.profile === UserProfile.Admin ||
+    (user.profile as string) === 'Administrador do Sistema' ||
+    isDeveloperUser(user)
+  );
+};
+
+/**
+ * Regra restrita: apenas "Administrador do Sistema" e "Desenvolvedor"
+ * podem visualizar e acessar a janela Financeiro e todas as suas sub-abas.
+ */
+export const canAccessFinancialModule = (user: User | null | undefined): boolean => {
+  return isAdminUser(user);
+};
+
+export const isInternalUser = (user: User | null | undefined): boolean => {
+  if (!user) return false;
+  return (
+    isDeveloperUser(user) ||
+    (
+      user.profile !== UserProfile.Cliente &&
+      (user.profile as string) !== 'Cliente' &&
+      user.profile !== UserProfile.Motorista &&
+      (user.profile as string) !== 'Motorista'
+    )
+  );
+};
+
+export const canUnreconcileTransaction = (user: User | null | undefined): boolean => {
+  if (!user) return false;
+  return (
+    isDeveloperUser(user) ||
+    isAdminUser(user) ||
+    user.profile === UserProfile.Diretor ||
+    (user.profile as string) === 'Diretor' ||
+    (user as any).role === 'admin' ||
+    Boolean((user as any).is_master)
+  );
+};
+
+export const filterVisibleUsers = (users: User[], viewer: User | null | undefined): User[] => {
+  if (isDeveloperUser(viewer)) return users;
+  const isAdmin = isAdminUser(viewer);
+  return users.filter(u => {
+    if (isDeveloperUser(u)) return false;
+    if (isDemoUser(u) && !isAdmin) return false;
+    return true;
+  });
+};
+
+export const filterVisibleProfiles = (profiles: UserProfile[], viewer: User | null | undefined): UserProfile[] => {
+  const isDev = isDeveloperUser(viewer);
+  const isAdmin = isAdminUser(viewer);
+  return profiles.filter(p => {
+    if ((p as string) === 'Desenvolvedor') return isDev;
+    if ((p as string) === 'Demonstração') return isDev || isAdmin;
+    return true;
+  });
+};
 
 const createPermissions = (pages: Page[], readOnly = false): { [key in Page]?: CrudPermissions } => {
   const permissions: { [key in Page]?: CrudPermissions } = {};
@@ -18,11 +118,12 @@ const createPermissions = (pages: Page[], readOnly = false): { [key in Page]?: C
   return permissions;
 };
 
-const supervisorAndDiretorPages = allPages.filter(p => p !== 'appearance');
+const isFinancialPage = (p: Page): boolean => p === 'financial' || p.startsWith('financial-');
+const supervisorAndDiretorPages = allPages.filter(p => p !== 'appearance' && !isFinancialPage(p));
 export const INITIAL_PERMISSIONS: ProfilePermissions = {
-  [UserProfile.Comercial]: createPermissions(['dashboard', 'clients', 'owners', 'drivers', 'vehicles', 'loads', 'products', 'shippers-receivers', 'shipments', 'reports', 'operational-loads', 'financial', 'operational-map', 'commissions', 'shipment-history', 'load-history', 'layover-calculator', 'freight-quote', 'freight-offers-history', 'operational-intelligence']),
-  [UserProfile.Fiscal]: createPermissions(['dashboard', 'shipments', 'shipment-history', 'load-history'], true),
-  [UserProfile.Financeiro]: createPermissions(['dashboard', 'shipments', 'reports', 'financial', 'commissions', 'shipment-history', 'load-history'], true),
+  [UserProfile.Comercial]: createPermissions(['dashboard', 'clients', 'owners', 'drivers', 'vehicles', 'loads', 'products', 'shippers-receivers', 'shipments', 'reports', 'operational-loads', 'operational-map', 'commissions', 'shipment-history', 'load-history', 'layover-calculator', 'freight-quote', 'freight-offers-history', 'operational-intelligence', 'whatsapp', 'messenger', 'corporate-email', 'webmail-window']),
+  [UserProfile.Fiscal]: createPermissions(['dashboard', 'shipments', 'shipment-history', 'load-history', 'corporate-email', 'webmail-window'], true),
+  [UserProfile.Financeiro]: createPermissions(['dashboard', 'shipments', 'reports', 'commissions', 'shipment-history', 'load-history', 'whatsapp', 'messenger', 'corporate-email', 'webmail-window']),
   [UserProfile.Embarcador]: createPermissions(['dashboard', 'reports', 'operational-loads', 'shipments', 'operational-map', 'shipment-history', 'load-history', 'layover-calculator', 'operational-intelligence'], true),
   [UserProfile.Cliente]: createPermissions(['dashboard', 'loads', 'shipments', 'shipment-history', 'load-history', 'operational-loads', 'freight-offers-history'], true),
   [UserProfile.Supervisor]: createPermissions(supervisorAndDiretorPages),
@@ -52,8 +153,13 @@ export const can = (
 ): boolean => {
   if (!user) return false;
   
-  // Admin can do everything, always.
-  if (user.profile === UserProfile.Admin) return true;
+  // Administrador do Sistema e Desenvolvedor têm acesso total.
+  if (isAdminUser(user)) return true;
+
+  // Janela Financeiro e todas as suas sub-abas: acesso EXCLUSIVO para Administrador do Sistema e Desenvolvedor
+  if (page === 'financial' || page.startsWith('financial-')) {
+    return canAccessFinancialModule(user);
+  }
 
   // Fiscal profile or specific users can always read and update shipments
   const isFiscalOrAllowedUser = user.profile === UserProfile.Fiscal ||
@@ -70,6 +176,30 @@ export const can = (
   // Check User-specific custom permissions first
   if (user.customPermissions && user.customPermissions[page]) {
     return user.customPermissions[page]![action];
+  }
+
+  // E-mail Corporativo e Webmail: liberado para internos (exceto Embarcador, Cliente e Motorista) se não houver regra customizada
+  if (page === 'corporate-email' || page === 'webmail-window') {
+    if (user.profile === UserProfile.Embarcador || user.profile === UserProfile.Cliente || user.profile === UserProfile.Motorista) {
+      return false;
+    }
+    const profileEmailPerms = permissions[user.profile]?.['corporate-email'] ?? INITIAL_PERMISSIONS[user.profile]?.['corporate-email'];
+    if (profileEmailPerms) {
+      return Boolean(profileEmailPerms[action]);
+    }
+    return isInternalUser(user) && action === 'read';
+  }
+
+  // Sub-janelas do Financeiro: herda da permissão geral 'financial' se não houver regra específica
+  if (page.startsWith('financial-')) {
+    if (user.customPermissions && user.customPermissions['financial']) {
+      return user.customPermissions['financial']![action];
+    }
+    const userProfilePermissions = permissions[user.profile];
+    const specificPerms = userProfilePermissions?.[page] ?? INITIAL_PERMISSIONS[user.profile]?.[page];
+    if (specificPerms) return specificPerms[action];
+    const baseFinPerms = userProfilePermissions?.['financial'] ?? INITIAL_PERMISSIONS[user.profile]?.['financial'];
+    return baseFinPerms ? baseFinPerms[action] : false;
   }
 
   const userProfilePermissions = permissions[user.profile];
