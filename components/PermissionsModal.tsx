@@ -39,7 +39,6 @@ const PAGE_NAMES: Record<Page, string> = {
   'financial-result-1': 'Financeiro — 1º Resultado',
   'financial-result-2': 'Financeiro — 2º Resultado',
   'financial-result-3': 'Financeiro — 3º Resultado',
-  'financial-control-shipments': 'Financeiro — Controladoria Embarques',
   'financial-control-banking': 'Financeiro — Controladoria Bancária',
   'financial-control-fiscal': 'Financeiro — Controladoria Fiscal',
   'reports': 'Relatórios',

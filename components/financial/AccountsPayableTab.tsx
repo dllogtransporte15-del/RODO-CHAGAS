@@ -88,7 +88,7 @@ import {
   getShipmentDriverFreightBreakdown,
   getShipmentPaymentOverdueInfo,
 } from '../../utils/financialCalculations';
-import { calculateOperatorCommissionsByMonth } from '../../utils/commissionCalculator';
+import { calculateOperatorCommissionsByMonth, type MonthlyOperatorCommissionPayable } from '../../utils/commissionCalculator';
 import type { StayRecord } from '../../utils/toolStorage';
 import { getShipmentCte, getShipmentEffectiveDate, isCteApplicableForStatus, parseDateToYmd, isShipmentEligibleForCommission, isShipmentEligibleByEndOfMonthException, COMMISSION_ELIGIBLE_STATUSES, isShipmentFaturado } from '../../utils';
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
@@ -473,6 +473,7 @@ interface AccountsPayableTabProps {
   onSharedPeriodFilterChange?: (val: StandardPeriodFilter) => void;
   onSharedCustomStartDateChange?: (val: string) => void;
   onSharedCustomEndDateChange?: (val: string) => void;
+  precomputedOperatorCommissions?: MonthlyOperatorCommissionPayable[];
 }
 
 export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
@@ -496,6 +497,7 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
   onSharedPeriodFilterChange,
   onSharedCustomStartDateChange,
   onSharedCustomEndDateChange,
+  precomputedOperatorCommissions,
 }) => {
   // Sub-abas do Contas a Pagar (Empresa, Motoristas/Fretes, Avulsos, Folha e Impostos)
   const [activeSection, setActiveSection] = useState<'all' | 'invoices' | 'cte' | 'manual' | 'leaders' | 'taxes'>(initialSection);
@@ -1331,8 +1333,9 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
   // 3. Processar Lançamentos de Agenciadores Líder + Comissões Automáticas de Operadores
   // Regra: mês corrente fica como "Pendente" (A PAGAR); após virar o mês passa automaticamente para "PAGO"
   const operatorCommissionPayables = useMemo(() => {
+    if (precomputedOperatorCommissions) return precomputedOperatorCommissions;
     return calculateOperatorCommissionsByMonth(shipments, cargos, users, stays, branches);
-  }, [shipments, cargos, users, stays, branches]);
+  }, [precomputedOperatorCommissions, shipments, cargos, users, stays, branches]);
 
   const leaderPayables = useMemo(() => {
     const manualList = (transactions || [])
@@ -1464,6 +1467,14 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
     const list: any[] = [];
     const processedShipmentIds = new Set<string>();
     const localCargoMap = new Map((cargos || []).map(c => [c.id, c]));
+    const localShipmentById = new Map<string, Shipment>();
+    const localShipmentBySeq = new Map<string, Shipment>();
+    (shipments || []).forEach(s => {
+      localShipmentById.set(s.id, s);
+      if ((s as any).sequenceId !== undefined && (s as any).sequenceId !== null) {
+        localShipmentBySeq.set(String((s as any).sequenceId), s);
+      }
+    });
     const nowMs = Date.now();
 
     // 1. Processar transações existentes que pertençam a CT-e e verificar se o embarque está efetivado
@@ -1471,14 +1482,14 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
       .filter(t => isCteTx(t) && !String(t.id || '').startsWith('tx_pay_ship_'))
       .forEach(t => {
         let linkedShipment = t.shipmentId
-          ? shipments?.find(s => s.id === t.shipmentId || String((s as any).sequenceId) === String(t.shipmentId))
+          ? (localShipmentById.get(t.shipmentId) || localShipmentBySeq.get(String(t.shipmentId)) || null)
           : null;
 
         if (!linkedShipment && t.description) {
           const match = t.description.match(/Embarque\s+([A-Za-z0-9\-]+)/i);
           if (match && match[1]) {
             const shipCode = match[1].trim();
-            linkedShipment = shipments?.find(s => s.id === shipCode || String((s as any).sequenceId) === shipCode) || null;
+            linkedShipment = localShipmentById.get(shipCode) || localShipmentBySeq.get(shipCode) || null;
           }
         }
 
@@ -2322,6 +2333,40 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
   // 5. APURAÇÃO CONSOLIDADA DA FOLHA DE PAGAMENTO (CLT, PJ E GESTORES AG)
   // 5. APURAÇÃO CONSOLIDADA DA FOLHA DE PAGAMENTO (CLT, PJ E GESTORES AG) COM CONTROLE DE VIRADA DE MÊS E DOCUMENTOS
   const { allPayrollSettlements, pendingPayrollItems, completedPayrollItems } = useMemo(() => {
+    // Evita rodar o cálculo pesado da folha (21+ usuários x 2 meses) quando o usuário não está na aba Folha de Pagamento
+    if (activeSection !== 'leaders' && !isPlanLeaderModalOpen && !auditingLeaderId) {
+      return {
+        allPayrollSettlements: [] as PayrollSettlementItem[],
+        pendingPayrollItems: [] as PayrollSettlementItem[],
+        completedPayrollItems: [] as PayrollSettlementItem[],
+      };
+    }
+
+    const clientByIdMap = new Map((clients || []).map(c => [c.id, c]));
+    const shipmentsByMonth = new Map<string, Array<{
+      s: Shipment;
+      cteVal: string;
+      sDate: string;
+      cargo?: Cargo;
+      exp: ReturnType<typeof calculateShipmentExpenses>;
+    }>>();
+    shipmentsByMonth.set(lastMonthPrefix, []);
+    shipmentsByMonth.set(currentMonthPrefix, []);
+
+    (shipments || []).forEach(s => {
+      if (s.status === ShipmentStatus.Cancelado || !isCteApplicableForStatus(s.status)) return;
+      const sDate = getShipmentEffectiveDate(s) || (s.scheduledDate ? parseDateToYmd(s.scheduledDate) : null) || (s.createdAt ? s.createdAt.split('T')[0] : null);
+      if (!sDate) return;
+      const mKey = sDate.slice(0, 7);
+      const bucket = shipmentsByMonth.get(mKey);
+      if (!bucket) return;
+      const cteVal = getShipmentCte(s);
+      if (!cteVal || cteVal === '-') return;
+      const cargo = cargoMap.get(s.cargoId);
+      const exp = calculateShipmentExpenses(s, cargo);
+      bucket.push({ s, cteVal, sDate, cargo, exp });
+    });
+
     const buildSettlementForMonth = (user: User, monthKey: string, isPrevious: boolean): PayrollSettlementItem => {
       const regime = getUserRegime(user);
       const branch = (user.branchId && branchMap.get(user.branchId)) ||
@@ -2432,16 +2477,8 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
       let expectedShipmentsCount = 0;
 
       if (isAgencyProfile || isCommercialProfile) {
-        (shipments || []).forEach(s => {
-          if (s.status === ShipmentStatus.Cancelado || !isCteApplicableForStatus(s.status)) return;
-          const cteVal = getShipmentCte(s);
-          if (!cteVal || cteVal === '-') return;
-
-          const sDate = getShipmentEffectiveDate(s) || (s.scheduledDate ? parseDateToYmd(s.scheduledDate) : null) || (s.createdAt ? s.createdAt.split('T')[0] : null);
-          if (!sDate || !sDate.startsWith(monthKey)) return;
-
-          const cargo = cargoMap.get(s.cargoId);
-          const exp = calculateShipmentExpenses(s, cargo);
+        const monthShipments = shipmentsByMonth.get(monthKey) || [];
+        monthShipments.forEach(({ s, cteVal, sDate, cargo, exp }) => {
           const opProfit = exp.netProfit;
 
           let isMatch = false;
@@ -2517,7 +2554,7 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
 
           if (!isMatch) return;
 
-          const client = clients.find(c => c.id === (cargo?.clientId || s.embarcadorId));
+          const client = clientByIdMap.get(cargo?.clientId || s.embarcadorId || '');
           const clientName = client?.nomeFantasia || client?.razaoSocial || 'Cliente';
 
           const isEligible = isShipmentEligibleForCommission(s, monthKey);
@@ -2761,7 +2798,7 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
       pendingPayrollItems: pendingItems,
       completedPayrollItems: completedItems
     };
-  }, [transactions, payrollUsers, leaderPayables, shipments, cargos, clients, users, branchMap, cargoMap, userMap, getLeaderIdForUser, currentMonthPrefix, lastMonthPrefix, userRegimes, userSalaries, userCustomCommissions, userTaxes, userCustomAdvances, payrollAdvances, payrollAdvanceItems, payrollDocs, todayStr]);
+  }, [activeSection, isPlanLeaderModalOpen, auditingLeaderId, transactions, payrollUsers, leaderPayables, shipments, cargos, clients, users, branchMap, cargoMap, userMap, getLeaderIdForUser, currentMonthPrefix, lastMonthPrefix, userRegimes, userSalaries, userCustomCommissions, userTaxes, userCustomAdvances, payrollAdvances, payrollAdvanceItems, payrollDocs, todayStr]);
 
   // Totais consolidados e separados por Mês da Folha de Pagamento
   const payrollMonthTotals = useMemo(() => {

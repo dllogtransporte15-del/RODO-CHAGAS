@@ -26,7 +26,34 @@ export function useAuthSession() {
     }
   });
 
-  const [isAuthChecking, setIsAuthChecking] = useState(true);
+  // Se já existe sessão salva na aba, não bloqueia a tela inicial enquanto revalida em segundo plano
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(() => {
+    try {
+      return !sessionStorage.getItem('rodochagas_currentUser');
+    } catch {
+      return true;
+    }
+  });
+
+  const setCurrentUserIfChanged = useCallback((nextUser: User | null) => {
+    setCurrentUser(prev => {
+      if (prev === nextUser) return prev;
+      if (!prev || !nextUser) return nextUser;
+      const sameIdentity =
+        prev.id === nextUser.id &&
+        prev.email === nextUser.email &&
+        prev.name === nextUser.name &&
+        prev.profile === nextUser.profile &&
+        prev.active === nextUser.active &&
+        prev.branchId === nextUser.branchId &&
+        prev.clientId === nextUser.clientId &&
+        prev.leaderId === nextUser.leaderId &&
+        prev.requirePasswordChange === nextUser.requirePasswordChange &&
+        JSON.stringify(prev.customPermissions || null) === JSON.stringify(nextUser.customPermissions || null) &&
+        JSON.stringify(prev.featurePermissions || null) === JSON.stringify(nextUser.featurePermissions || null);
+      return sameIdentity ? prev : nextUser;
+    });
+  }, []);
 
   // Persistência de sessão por janela/aba (expira ao fechar)
   useEffect(() => {
@@ -44,7 +71,10 @@ export function useAuthSession() {
   }, [currentUser]);
 
   const verifySession = useCallback(async () => {
-    setIsAuthChecking(true);
+    const hasCachedUser = Boolean(sessionStorage.getItem('rodochagas_currentUser'));
+    if (!hasCachedUser) {
+      setIsAuthChecking(true);
+    }
     console.log('[Auth] Iniciando verificação de sessão...');
 
     try {
@@ -87,7 +117,7 @@ export function useAuthSession() {
               profile: UserProfile.Motorista,
               active: dbDriver.active,
             };
-            setCurrentUser(driverProfile);
+            setCurrentUserIfChanged(driverProfile);
             console.log('[Auth] Sessão de motorista restaurada:', driverProfile.name);
           } else {
             console.warn('[Auth] Motorista não encontrado ou inativo.');
@@ -115,7 +145,7 @@ export function useAuthSession() {
                 userProfile.requirePasswordChange = true;
               }
             }
-            setCurrentUser(userProfile);
+            setCurrentUserIfChanged(userProfile);
             if (userProfile.id) {
               recordUserAccess(userProfile.id, false);
             }
@@ -137,7 +167,7 @@ export function useAuthSession() {
     } finally {
       setIsAuthChecking(false);
     }
-  }, []);
+  }, [setCurrentUserIfChanged]);
 
   useEffect(() => {
     verifySession();

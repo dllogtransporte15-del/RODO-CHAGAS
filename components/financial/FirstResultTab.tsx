@@ -41,8 +41,7 @@ import FinancialFieldBreakdownModal, { type FinancialBreakdownEntry } from './Fi
 import { generateExecutiveResultSectionsPdf } from '../../utils/financialBreakdownPdfGenerator';
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
 import { calculateTacTaxDeductions, getShipmentPixAdvanceAndBalance, isDriverFreightPlusToll } from '../../utils/freightCalculation';
-import { resolveTranscunhaBranch } from './ControlShipmentsTab';
-import { resolveShipmentIcmsGuiaAntecipada } from '../../utils/billingBranch';
+import { resolveTranscunhaBranch, resolveShipmentIcmsGuiaAntecipada } from '../../utils/billingBranch';
 import { 
   getShipmentEffectiveDate, 
   parseDateToYmd, 
@@ -54,8 +53,6 @@ import {
   isStayForShipment
 } from '../../utils';
 import { PeriodFilterBar } from '../common/PeriodFilterBar';
-import { computeFinancialParityReport } from '../../utils/financialParityChecker';
-import { FinancialParityBanner } from './FinancialParityBanner';
 import {
   fetchSecondResultConfig,
   saveSecondResultConfig,
@@ -425,18 +422,6 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
       endDate: r.endDate || today,
     };
   }, [periodFilter, customStartDate, customEndDate]);
-
-  // Auditoria de sincronia entre 1º Resultado e Planilha Controladoria
-  const parityReport = useMemo(() => {
-    return computeFinancialParityReport({
-      shipments,
-      cargos,
-      branches,
-      stays,
-      startDate: taxDateRange.startDate,
-      endDate: taxDateRange.endDate,
-    });
-  }, [shipments, cargos, branches, stays, taxDateRange.startDate, taxDateRange.endDate]);
 
   // Filtragem específica para a seção de Impostos / Custos / Descontos
   const taxFilteredShipments = useMemo(() => {
@@ -1317,12 +1302,6 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         onCustomEndChange={setCustomEndDate}
         startDate={taxDateRange.startDate}
         endDate={taxDateRange.endDate}
-        extraRight={
-          <FinancialParityBanner
-            report={parityReport}
-            contextLabel="1º Resultado × Planilha"
-          />
-        }
       />
 
       {/* ========================================================= */}

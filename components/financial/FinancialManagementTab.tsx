@@ -23,7 +23,7 @@ import {
 import { PeriodFilterBar } from '../common/PeriodFilterBar';
 import { getShipmentPixAdvanceAndBalance } from '../../utils/freightCalculation';
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
-import { resolveTranscunhaBranch } from './ControlShipmentsTab';
+import { resolveTranscunhaBranch } from '../../utils/billingBranch';
 import {
   fetchTreasuryConfig,
   getLocalTreasuryConfig,

@@ -20,8 +20,8 @@ import { geocodeCity, getCoordsSync, reverseGeocode, calculateDistanceKm } from 
 import { cleanOrShortenLocationInput } from '../utils/locationUtils';
 import { upsertManyCargos } from '../lib/db';
 
-// Declare Leaflet globally since it's loaded via script tag in index.html
-declare const L: any;
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 
 interface OperationalMapPageProps {
   cargos: Cargo[];
@@ -608,7 +608,7 @@ const OperationalMapPage: React.FC<OperationalMapPageProps> = ({
     const dCoords = load.destinationCoords || getCoordsSync(load.destination);
 
     if (oCoords && dCoords) {
-      const latlngs = [
+      const latlngs: L.LatLngTuple[] = [
         [oCoords.lat, oCoords.lng],
         [dCoords.lat, dCoords.lng]
       ];
@@ -695,7 +695,7 @@ const OperationalMapPage: React.FC<OperationalMapPageProps> = ({
     circleLayerRef.current.clearLayers();
     driverLayerRef.current.clearLayers();
 
-    const bounds = L.latLngBounds();
+    const bounds = L.latLngBounds([]);
 
     // Driver location marker
     if (driverCoords) {
@@ -846,7 +846,7 @@ const OperationalMapPage: React.FC<OperationalMapPageProps> = ({
   // Recenter / fit bounds
   const handleRecenterMap = () => {
     if (!mapInstanceRef.current) return;
-    const bounds = L.latLngBounds();
+    const bounds = L.latLngBounds([]);
     if (driverCoords) bounds.extend([driverCoords.lat, driverCoords.lng]);
     if (originCoords) bounds.extend([originCoords.lat, originCoords.lng]);
     displayLoads.forEach(l => {

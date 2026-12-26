@@ -801,62 +801,137 @@ const handleAuthError = (error: any, defaultValue: any) => {
 // FETCH ALL
 // ─────────────────────────────────────────────
 
+async function fetchSinglePageWithRetry(
+  tableName: string,
+  orderColumn: string,
+  orderOptions: { ascending?: boolean } | undefined,
+  from: number,
+  to: number,
+  withCount: boolean,
+  applyFilter?: (query: any) => any
+): Promise<{ data: any[]; count: number | null }> {
+  let retries = 0;
+  let data: any = null;
+  let error: any = null;
+  let count: number | null = null;
+
+  while (retries < 3) {
+    let query = supabase
+      .from(tableName)
+      .select('*', withCount ? { count: 'exact' } : undefined);
+
+    if (applyFilter) {
+      query = applyFilter(query);
+    }
+
+    const res = await query
+      .order(orderColumn, orderOptions)
+      .range(from, to);
+
+    data = res.data;
+    error = res.error;
+    count = res.count ?? null;
+
+    if (!error) break;
+
+    retries++;
+    if (retries < 3) {
+      console.warn(`[fetchAllRows] Erro transitório em ${tableName} (tentativa ${retries}/3). Aguardando reconexão...`, error.message);
+      await new Promise(r => setTimeout(r, 1000 * retries));
+    }
+  }
+
+  if (error) {
+    throw error;
+  }
+
+  return { data: data || [], count };
+}
+
+async function fetchAllRowsFiltered(
+  tableName: string,
+  orderColumn: string,
+  orderOptions?: { ascending?: boolean },
+  applyFilter?: (query: any) => any
+): Promise<any[]> {
+  const pageSize = 1000;
+  const firstPage = await fetchSinglePageWithRetry(
+    tableName,
+    orderColumn,
+    orderOptions,
+    0,
+    pageSize - 1,
+    true,
+    applyFilter
+  );
+
+  if (firstPage.data.length < pageSize) {
+    return firstPage.data;
+  }
+
+  // Se o servidor retornou o total exato, busca as páginas restantes em paralelo (lotes de 4)
+  if (typeof firstPage.count === 'number' && firstPage.count > pageSize) {
+    const totalPages = Math.ceil(firstPage.count / pageSize);
+    const pageResults: any[][] = new Array(totalPages);
+    pageResults[0] = firstPage.data;
+
+    const remainingPages: number[] = [];
+    for (let p = 1; p < totalPages; p++) {
+      remainingPages.push(p);
+    }
+
+    const CONCURRENCY = 4;
+    for (let i = 0; i < remainingPages.length; i += CONCURRENCY) {
+      const batch = remainingPages.slice(i, i + CONCURRENCY);
+      const responses = await Promise.all(
+        batch.map(p =>
+          fetchSinglePageWithRetry(
+            tableName,
+            orderColumn,
+            orderOptions,
+            p * pageSize,
+            (p + 1) * pageSize - 1,
+            false,
+            applyFilter
+          )
+        )
+      );
+      batch.forEach((p, idx) => {
+        pageResults[p] = responses[idx].data;
+      });
+    }
+
+    return pageResults.flat();
+  }
+
+  // Fallback sequencial caso count não esteja disponível
+  let allData: any[] = [...firstPage.data];
+  let page = 1;
+  while (true) {
+    const next = await fetchSinglePageWithRetry(
+      tableName,
+      orderColumn,
+      orderOptions,
+      page * pageSize,
+      (page + 1) * pageSize - 1,
+      false,
+      applyFilter
+    );
+    if (next.data.length === 0) break;
+    allData = allData.concat(next.data);
+    if (next.data.length < pageSize) break;
+    page++;
+  }
+
+  return allData;
+}
+
 async function fetchAllRows(
   tableName: string,
   orderColumn: string,
   orderOptions?: { ascending?: boolean }
 ): Promise<any[]> {
-  let allData: any[] = [];
-  let page = 0;
-  const pageSize = 1000;
-  let hasMore = true;
-
-  while (hasMore) {
-    const from = page * pageSize;
-    const to = from + pageSize - 1;
-
-    let retries = 0;
-    let data: any = null;
-    let error: any = null;
-
-    // Resiliência contra oscilações de rede e janelas de upgrade do Supabase (retry com backoff)
-    while (retries < 3) {
-      const res = await supabase
-        .from(tableName)
-        .select('*')
-        .order(orderColumn, orderOptions)
-        .range(from, to);
-
-      data = res.data;
-      error = res.error;
-
-      if (!error) break;
-
-      retries++;
-      if (retries < 3) {
-        console.warn(`[fetchAllRows] Erro transitório em ${tableName} (tentativa ${retries}/3). Aguardando reconexão...`, error.message);
-        await new Promise(r => setTimeout(r, 1000 * retries));
-      }
-    }
-
-    if (error) {
-      throw error;
-    }
-
-    if (!data || data.length === 0) {
-      break;
-    }
-
-    allData = allData.concat(data);
-
-    if (data.length < pageSize) {
-      hasMore = false;
-    } else {
-      page++;
-    }
-  }
-
-  return allData;
+  return fetchAllRowsFiltered(tableName, orderColumn, orderOptions);
 }
 
 export async function fetchClients(): Promise<Client[]> {
@@ -913,6 +988,24 @@ export async function fetchCargos(): Promise<Cargo[]> {
   }
 }
 
+export async function fetchActiveCargos(): Promise<Cargo[]> {
+  try {
+    const data = await fetchAllRowsFiltered('cargos', 'created_at', { ascending: false }, q => q.neq('status', 'Fechada'));
+    return data.map(toCargo);
+  } catch (error) {
+    return handleAuthError(error, []);
+  }
+}
+
+export async function fetchClosedCargos(): Promise<Cargo[]> {
+  try {
+    const data = await fetchAllRowsFiltered('cargos', 'created_at', { ascending: false }, q => q.eq('status', 'Fechada'));
+    return data.map(toCargo);
+  } catch (error) {
+    return handleAuthError(error, []);
+  }
+}
+
 export async function fetchPaginatedCargos(page: number, limit: number, filters?: { status?: string }): Promise<{ data: Cargo[], count: number }> {
   let query = supabase.from('cargos').select('*', { count: 'exact' });
   
@@ -936,6 +1029,43 @@ export async function fetchPaginatedCargos(page: number, limit: number, filters?
 export async function fetchShipments(): Promise<Shipment[]> {
   try {
     const data = await fetchAllRows('shipments', 'created_at', { ascending: false });
+    return data.map(toShipment);
+  } catch (error) {
+    return handleAuthError(error, []);
+  }
+}
+
+export async function fetchActiveAndRecentShipments(cutoffIso: string): Promise<Shipment[]> {
+  try {
+    const [activeRows, recentClosedRows] = await Promise.all([
+      fetchAllRowsFiltered('shipments', 'created_at', { ascending: false }, q =>
+        q.neq('status', 'Finalizado').neq('status', 'Cancelado')
+      ),
+      fetchAllRowsFiltered('shipments', 'created_at', { ascending: false }, q =>
+        q.in('status', ['Finalizado', 'Cancelado']).gte('created_at', cutoffIso)
+      ),
+    ]);
+
+    const seen = new Set<string>();
+    const combined: Shipment[] = [];
+    for (const row of [...activeRows, ...recentClosedRows]) {
+      if (!row?.id || seen.has(row.id)) continue;
+      seen.add(row.id);
+      combined.push(toShipment(row));
+    }
+
+    combined.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    return combined;
+  } catch (error) {
+    return handleAuthError(error, []);
+  }
+}
+
+export async function fetchOlderHistoricalShipments(cutoffIso: string): Promise<Shipment[]> {
+  try {
+    const data = await fetchAllRowsFiltered('shipments', 'created_at', { ascending: false }, q =>
+      q.in('status', ['Finalizado', 'Cancelado']).lt('created_at', cutoffIso)
+    );
     return data.map(toShipment);
   } catch (error) {
     return handleAuthError(error, []);

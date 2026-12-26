@@ -7,7 +7,6 @@ import {
   DollarSign, 
   ArrowDownCircle, 
   ArrowUpCircle, 
-  FileSpreadsheet, 
   PieChart, 
   Layers, 
   TrendingUp, 
@@ -21,31 +20,28 @@ import {
 import { isDemoUser, can, canAccessFinancialModule, INITIAL_PERMISSIONS } from '../auth';
 import { useToast } from '../hooks/useToast';
 
-import { AccountsPayableTab } from '../components/financial/AccountsPayableTab';
-import { AccountsReceivableTab } from '../components/financial/AccountsReceivableTab';
-import { FirstResultTab } from '../components/financial/FirstResultTab';
-import { SecondResultTab } from '../components/financial/SecondResultTab';
-import { ThirdResultTab } from '../components/financial/ThirdResultTab';
-import { ControlShipmentsTab } from '../components/financial/ControlShipmentsTab';
-import { ControlBankingTab } from '../components/financial/ControlBankingTab';
-import { ControlFiscalTab } from '../components/financial/ControlFiscalTab';
-import { FinancialManagementTab } from '../components/financial/FinancialManagementTab';
+const AccountsPayableTab = React.lazy(() => import('../components/financial/AccountsPayableTab').then(m => ({ default: m.AccountsPayableTab })));
+const AccountsReceivableTab = React.lazy(() => import('../components/financial/AccountsReceivableTab').then(m => ({ default: m.AccountsReceivableTab })));
+const FirstResultTab = React.lazy(() => import('../components/financial/FirstResultTab').then(m => ({ default: m.FirstResultTab })));
+const SecondResultTab = React.lazy(() => import('../components/financial/SecondResultTab').then(m => ({ default: m.SecondResultTab })));
+const ThirdResultTab = React.lazy(() => import('../components/financial/ThirdResultTab').then(m => ({ default: m.ThirdResultTab })));
+const ControlBankingTab = React.lazy(() => import('../components/financial/ControlBankingTab').then(m => ({ default: m.ControlBankingTab })));
+const ControlFiscalTab = React.lazy(() => import('../components/financial/ControlFiscalTab').then(m => ({ default: m.ControlFiscalTab })));
+const FinancialManagementTab = React.lazy(() => import('../components/financial/FinancialManagementTab').then(m => ({ default: m.FinancialManagementTab })));
 
 import { 
   calculateFirstResult, 
   calculateSecondResult, 
   calculateThirdResult, 
-  buildShipmentControlSheet,
   isShipmentEffective,
   getShipmentCompanyFreightTotal,
   getShipmentDriverFreightBreakdown,
 } from '../utils/financialCalculations';
 import { calculateOperatorCommissionsByMonth } from '../utils/commissionCalculator';
 import { getStandardPeriodRange, StandardPeriodFilter, getShipmentEffectiveDate, parseDateToYmd, toLocalYmd } from '../utils';
-import { extractCteNumbersFromShipmentUrls } from '../utils/ctePdfExtractor';
 import { PeriodFilterBar } from '../components/common/PeriodFilterBar';
 import { taxTransactionService } from '../services/taxTransactionService';
-import { financialInvoiceService } from '../services/financialInvoiceService';
+import { financialInvoiceService, subscribeToFinancialInvoices } from '../services/financialInvoiceService';
 import {
   fetchTreasuryConfig,
   getLocalTreasuryConfig,
@@ -111,7 +107,6 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     'result-1', 
     'result-2', 
     'result-3', 
-    'control-shipments', 
     'control-fiscal',
     'control-banking'
   ];
@@ -429,15 +424,20 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
       return;
     }
     let mounted = true;
-    void financialInvoiceService.getInvoices(users).then(data => {
-      if (mounted && Array.isArray(data)) {
-        setInvoices(data);
-      }
-    }).catch(() => {});
+    const loadInvoices = () => {
+      void financialInvoiceService.getInvoices(users).then(data => {
+        if (mounted && Array.isArray(data)) {
+          setInvoices(data);
+        }
+      }).catch(() => {});
+    };
+    loadInvoices();
+    const unsub = subscribeToFinancialInvoices(loadInvoices);
     return () => {
       mounted = false;
+      unsub();
     };
-  }, [isDemo, users, activeTab]);
+  }, [isDemo, users]);
 
   // Filtro de período global do Módulo Financeiro (fixado ao navegar entre todas as abas)
   const [summaryPeriod, setSummaryPeriod] = useState<StandardPeriodFilter>(() => {
@@ -477,8 +477,8 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     return getStandardPeriodRange(summaryPeriod, summaryCustomStart, summaryCustomEnd);
   }, [summaryPeriod, summaryCustomStart, summaryCustomEnd]);
 
-  // Hidratação automática em segundo plano do número real do CT-e a partir do PDF anexado
-  // para embarques efetivados que ainda não têm documents.cte_number gravado no banco
+  // Hidratação leve em segundo plano apenas para embarques ATIVOS (não finalizados)
+  // que ainda não têm documents.cte_number gravado (evita baixar 25 PDFs antigos e causar 25 re-renders)
   const hydratedCteIdsRef = React.useRef<Set<string>>(new Set());
   useEffect(() => {
     if (isDemo || !onUpdateShipmentData || !shipments || shipments.length === 0) return;
@@ -486,7 +486,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
 
     const candidates = shipments
       .filter(s => {
-        if (!isShipmentEffective(s)) return false;
+        if (!isShipmentEffective(s) || s.status === ShipmentStatus.Finalizado) return false;
         if (hydratedCteIdsRef.current.has(s.id)) return false;
         const hasSavedCte = Boolean(
           (s.cteNumber && s.cteNumber.trim() && s.cteNumber !== '-') ||
@@ -497,18 +497,12 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
         const cteUrls = docs['CT-e'] || docs['CTE'] || docs['Documentação Fiscal'];
         return Array.isArray(cteUrls) ? cteUrls.length > 0 : Boolean(typeof cteUrls === 'string' && cteUrls.trim());
       })
-      .sort((a, b) => {
-        // Prioriza embarques não finalizados (ativos) e mais recentes primeiro
-        const aActive = a.status !== ShipmentStatus.Finalizado ? 1 : 0;
-        const bActive = b.status !== ShipmentStatus.Finalizado ? 1 : 0;
-        if (aActive !== bActive) return bActive - aActive;
-        return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
-      })
-      .slice(0, 25);
+      .slice(0, 5);
 
     if (candidates.length === 0) return;
 
     const runHydration = async () => {
+      const { extractCteNumbersFromShipmentUrls } = await import('../utils/ctePdfExtractor');
       for (const s of candidates) {
         if (cancelled) break;
         hydratedCteIdsRef.current.add(s.id);
@@ -545,6 +539,18 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
       cancelled = true;
     };
   }, [isDemo, shipments, onUpdateShipmentData]);
+
+  // Comissões de operadores pré-calculadas UMA única vez e compartilhadas entre cabeçalho e Contas a Pagar
+  const precomputedOperatorCommissions = useMemo(() => {
+    if (isDemo) return [];
+    return calculateOperatorCommissionsByMonth(
+      effectiveShipments,
+      effectiveCargos,
+      effectiveUsers,
+      effectiveStays,
+      effectiveBranches
+    );
+  }, [isDemo, effectiveShipments, effectiveCargos, effectiveUsers, effectiveStays, effectiveBranches]);
 
   // High level Financial KPIs
   const summaryKpis = useMemo(() => {
@@ -713,22 +719,15 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
           }
         }
       }
-      // Comissões de operadores (Embarcadores, Gestor GO, Supervisores) conforme regras individuais:
+      // Comissões de operadores (pré-calculadas uma única vez acima):
       // - Mês corrente: entra em "A PAGAR" (Pendente)
       // - Após virar o mês (meses anteriores): passa automaticamente para "PAGO"
-      const operatorCommissions = calculateOperatorCommissionsByMonth(
-        shipments,
-        cargos,
-        users,
-        stays,
-        branches
-      );
       const settledCommTxIds = new Set(
         transactions
           .filter(t => t.type === 'payable' && t.status === FinancialTransactionStatus.Pago)
           .map(t => t.id)
       );
-      for (const comm of operatorCommissions) {
+      for (const comm of precomputedOperatorCommissions) {
         if (!isInSummaryRange(comm.dueDate)) continue;
         const isPaidComm =
           comm.isPaid ||
@@ -755,24 +754,42 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
       totalPaid,
       projectedCashBalance
     };
-  }, [bankAccounts, transactions, shipments, cargos, users, stays, branches, invoices, summaryDateRange]);
+  }, [bankAccounts, treasuryConfig, transactions, shipments, cargos, precomputedOperatorCommissions, invoices, summaryDateRange, isDemo]);
 
-  // Calculations for 1st, 2nd, and 3rd Results + Control Shipments
+  // Cálculos pesados executados SOB DEMANDA apenas quando a respectiva aba estiver ativa
+  const needsDreCalc = activeTab === 'result-1' || activeTab === 'result-2' || activeTab === 'result-3';
+
   const firstLevelResult = useMemo(() => {
+    if (!needsDreCalc) {
+      return {
+        totalGrossRevenue: 0, totalTaxes: 0, netRevenue: 0, totalDriverCosts: 0, totalTollCosts: 0,
+        contributionMargin: 0, contributionMarginPercent: 0, totalTonnage: 0, shipmentCount: 0,
+      };
+    }
     return calculateFirstResult(effectiveShipments, effectiveCargos);
-  }, [effectiveShipments, effectiveCargos]);
+  }, [needsDreCalc, effectiveShipments, effectiveCargos]);
 
   const secondLevelResult = useMemo(() => {
+    if (activeTab !== 'result-2' && activeTab !== 'result-3') {
+      return {
+        ...firstLevelResult,
+        personnelExpenses: 0, operationalExpenses: 0, administrativeExpenses: 0,
+        totalOperatingExpenses: 0, operatingResult: 0, operatingMarginPercent: 0,
+      };
+    }
     return calculateSecondResult(firstLevelResult, effectiveTransactions);
-  }, [firstLevelResult, effectiveTransactions]);
+  }, [activeTab, firstLevelResult, effectiveTransactions]);
 
   const thirdLevelResult = useMemo(() => {
+    if (activeTab !== 'result-3') {
+      return {
+        ...secondLevelResult,
+        financialExpenses: 0, financialIncomes: 0, ebitda: 0, netResult: 0, netMarginPercent: 0,
+        projectedReceivables30d: 0, projectedPayables30d: 0, projectedCashFlow30d: 0,
+      };
+    }
     return calculateThirdResult(secondLevelResult, effectiveTransactions);
-  }, [secondLevelResult, effectiveTransactions]);
-
-  const shipmentControlItems = useMemo(() => {
-    return buildShipmentControlSheet(effectiveShipments, effectiveCargos, effectiveClients);
-  }, [effectiveShipments, effectiveCargos, effectiveClients]);
+  }, [activeTab, secondLevelResult, effectiveTransactions]);
 
   // Tab definitions filtered by granular user/profile permissions
   // Conciliação Bancária OFX foi unificada dentro de Controladoria Bancária
@@ -782,7 +799,6 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     { id: 'result-1', label: '1º Resultado', icon: PieChart },
     { id: 'result-2', label: '2º Resultado', icon: Layers },
     { id: 'result-3', label: '3º Resultado', icon: TrendingUp },
-    { id: 'control-shipments', label: 'Planilha Embarque', icon: FileSpreadsheet, group: 'Controladoria' },
     { id: 'control-fiscal', label: 'Controladoria Fiscal', icon: ShieldCheck, badge: 'Apólices & Docs', group: 'Controladoria' },
     { id: 'control-banking', label: 'Controladoria Bancária', icon: Landmark, badge: 'OFX', group: 'Controladoria' }
   ];
@@ -837,26 +853,35 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     );
   }
 
+  const tabSuspenseFallback = (
+    <div className="flex items-center justify-center py-16 gap-3 text-slate-400">
+      <div className="w-6 h-6 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+      <span className="text-sm font-semibold">Carregando aba...</span>
+    </div>
+  );
+
   // Janela totalmente independente para Gestão Financeira / Tesouraria (sem o banner e sem a barra de subjanelas do Financeiro)
   if (activeTab === 'treasury') {
     return (
       <div className="space-y-6">
-        <FinancialManagementTab
-          shipments={effectiveShipments}
-          cargos={effectiveCargos}
-          clients={effectiveClients}
-          transactions={effectiveTransactions}
-          users={effectiveUsers}
-          branches={effectiveBranches}
-          stays={effectiveStays}
-          currentUser={_currentUser}
-          sharedPeriodFilter={summaryPeriod}
-          sharedCustomStartDate={summaryCustomStart}
-          sharedCustomEndDate={summaryCustomEnd}
-          onSharedPeriodFilterChange={setSummaryPeriod}
-          onSharedCustomStartDateChange={setSummaryCustomStart}
-          onSharedCustomEndDateChange={setSummaryCustomEnd}
-        />
+        <React.Suspense fallback={tabSuspenseFallback}>
+          <FinancialManagementTab
+            shipments={effectiveShipments}
+            cargos={effectiveCargos}
+            clients={effectiveClients}
+            transactions={effectiveTransactions}
+            users={effectiveUsers}
+            branches={effectiveBranches}
+            stays={effectiveStays}
+            currentUser={_currentUser}
+            sharedPeriodFilter={summaryPeriod}
+            sharedCustomStartDate={summaryCustomStart}
+            sharedCustomEndDate={summaryCustomEnd}
+            onSharedPeriodFilterChange={setSummaryPeriod}
+            onSharedCustomStartDateChange={setSummaryCustomStart}
+            onSharedCustomEndDateChange={setSummaryCustomEnd}
+          />
+        </React.Suspense>
       </div>
     );
   }
@@ -879,7 +904,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
                   Módulo Financeiro & Controladoria
                 </h1>
                 <p className="text-sm text-slate-300 mt-0.5">
-                  Gestão integrada de contas a pagar, receber, conciliação OFX, DREs em 3 níveis e auditoria de embarques.
+                  Gestão integrada de contas a pagar, receber, conciliação OFX, DREs em 3 níveis e controladoria fiscal e bancária.
                 </p>
               </div>
             </div>
@@ -1042,6 +1067,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
 
       {/* Tab Content Display */}
       <div className="transition-all duration-200">
+        <React.Suspense fallback={tabSuspenseFallback}>
         {(activeTab === 'payables' || activeTab === 'invoices') && (
           <AccountsPayableTab
             transactions={effectiveTransactions}
@@ -1055,6 +1081,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             users={effectiveUsers}
             branches={effectiveBranches}
             stays={effectiveStays}
+            precomputedOperatorCommissions={precomputedOperatorCommissions}
             currentUser={_currentUser}
             initialSection={urlTab === 'invoices' ? 'invoices' : 'all'}
             sharedPeriodFilter={summaryPeriod}
@@ -1139,30 +1166,6 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
           />
         )}
 
-        {activeTab === 'control-shipments' && (
-          <ControlShipmentsTab
-            items={shipmentControlItems}
-            shipments={effectiveShipments}
-            cargos={effectiveCargos}
-            clients={effectiveClients}
-            users={effectiveUsers}
-            currentUser={_currentUser}
-            products={effectiveProducts}
-            vehicles={effectiveVehicles}
-            owners={effectiveOwners}
-            branches={effectiveBranches}
-            stays={effectiveStays}
-            onUpdateShipmentData={onUpdateShipmentData}
-            onNavigateToFiscal={() => handleTabChange('control-fiscal')}
-            sharedPeriodFilter={summaryPeriod}
-            sharedCustomStartDate={summaryCustomStart}
-            sharedCustomEndDate={summaryCustomEnd}
-            onSharedPeriodFilterChange={setSummaryPeriod}
-            onSharedCustomStartDateChange={setSummaryCustomStart}
-            onSharedCustomEndDateChange={setSummaryCustomEnd}
-          />
-        )}
-
         {activeTab === 'control-fiscal' && (
           <ControlFiscalTab
             branches={effectiveBranches}
@@ -1187,6 +1190,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             }}
           />
         )}
+        </React.Suspense>
       </div>
     </div>
   );

@@ -121,20 +121,33 @@ export function calculateSupervisionCommissionsMap(
       leaderTeamMap.set(leader.id, memberIds);
     });
 
+  const staysByShipmentId = new Map<string, StayRecord[]>();
+  for (const stay of stays || []) {
+    if (!stay?.shipmentId) continue;
+    const arr = staysByShipmentId.get(stay.shipmentId);
+    if (arr) arr.push(stay);
+    else staysByShipmentId.set(stay.shipmentId, [stay]);
+  }
+
   for (const shipment of shipments || []) {
     if (!COUNTABLE_SET.has(String(shipment.status))) continue;
     const cargo = cargoMap.get(shipment.cargoId);
     if (!cargo) continue;
 
     const responsible = getCargoResponsible(cargo);
-    const operatorId = resolveShipmentRequesterId(shipment, users);
+    const operatorId = shipment.embarcadorId && usersMap.has(shipment.embarcadorId)
+      ? shipment.embarcadorId
+      : (shipment.createdById && usersMap.has(shipment.createdById)
+          ? shipment.createdById
+          : resolveShipmentRequesterId(shipment, users));
     const operatorUser = usersMap.get(operatorId);
 
     const driverRate = shipment.driverFreightRateSnapshot || cargo.driverFreightValuePerTon || 0;
     const commissionRate = cargo.salespersonCommissionPerTon || 0;
-    const demurrageProfit = (stays || [])
-      .filter(stay => stay.shipmentId === shipment.id)
-      .reduce((sum, stay) => sum + ((stay.approvedValue || 0) - (stay.driverPaidValue || 0)), 0);
+    const shipStays = staysByShipmentId.get(shipment.id);
+    const demurrageProfit = shipStays
+      ? shipStays.reduce((sum, stay) => sum + ((stay.approvedValue || 0) - (stay.driverPaidValue || 0)), 0)
+      : 0;
 
     const tonnage = Number(shipment.shipmentTonnage) || 0;
     const isFixed = isShipmentFixedFreight(shipment, cargo);
@@ -319,6 +332,14 @@ export function calculateOperatorCommissionsByMonth(
   const cargoMap = new Map((cargos || []).map(c => [c.id, c]));
   const usersMap = new Map((users || []).map(u => [u.id, u]));
 
+  const staysByShipmentId = new Map<string, StayRecord[]>();
+  for (const st of stays || []) {
+    if (!st?.shipmentId) continue;
+    const arr = staysByShipmentId.get(st.shipmentId);
+    if (arr) arr.push(st);
+    else staysByShipmentId.set(st.shipmentId, [st]);
+  }
+
   // Agrupa embarques efetivados por mês (YYYY-MM)
   const shipmentsByMonth = new Map<string, Shipment[]>();
   for (const s of shipments || []) {
@@ -347,7 +368,11 @@ export function calculateOperatorCommissionsByMonth(
     // 2. Comissões de Embarcadores / Embarcadores GO (Relatório Embarcadores)
     const shipperBuckets = new Map<string, { commission: number; shipmentsCount: number; tonnage: number }>();
     for (const s of monthShipments) {
-      const opId = resolveShipmentRequesterId(s, users);
+      const opId = s.embarcadorId && usersMap.has(s.embarcadorId)
+        ? s.embarcadorId
+        : (s.createdById && usersMap.has(s.createdById)
+            ? s.createdById
+            : resolveShipmentRequesterId(s, users));
       if (!opId) continue;
       const opUser = usersMap.get(opId);
       if (!opUser || !isShipperProfile(opUser.profile)) continue;
@@ -370,9 +395,10 @@ export function calculateOperatorCommissionsByMonth(
         const netCompanyVal = companyVal * (1 - icmsPct);
         const driverVal = Number(s.driverFreightValue) || 0;
         const salespersonComm = (cargo?.salespersonCommissionPerTon || 0) * tonnage;
-        const demurrageProfit = (stays || [])
-          .filter(st => st.shipmentId === s.id)
-          .reduce((sum, st) => sum + ((st.approvedValue || 0) - (st.driverPaidValue || 0)), 0);
+        const sStays = staysByShipmentId.get(s.id);
+        const demurrageProfit = sStays
+          ? sStays.reduce((sum, st) => sum + ((st.approvedValue || 0) - (st.driverPaidValue || 0)), 0)
+          : 0;
         const netProfit = netCompanyVal - driverVal - salespersonComm + demurrageProfit;
         if (netProfit > 0) {
           bucket.commission += netProfit * (Number(opUser.shipperCommissionPercentage) / 100);

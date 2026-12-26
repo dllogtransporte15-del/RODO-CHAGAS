@@ -9,7 +9,9 @@ import { ShipmentStatus } from '../types';
 import { INITIAL_PERMISSIONS } from '../auth';
 import { 
   fetchClients, fetchOwners, fetchDrivers, fetchVehicles, fetchProducts,
-  fetchCargos, fetchShipments, fetchUsers, fetchTickets, fetchProfilePermissions,
+  fetchCargos, fetchActiveCargos, fetchClosedCargos,
+  fetchShipments, fetchActiveAndRecentShipments, fetchOlderHistoricalShipments,
+  fetchUsers, fetchTickets, fetchProfilePermissions,
   fetchAppSettings, fetchShipmentLocks, fetchBranches, fetchFreightOffers,
   toClient, toOwner, toDriver, toVehicle, toProduct, toCargo, toShipment,
   toUser, toTicket, toBranch, toFreightOffer, upsertManyCargos
@@ -58,21 +60,67 @@ function calculateNextIds(
   };
 }
 
+const LOADED_SHIPMENT_STATUSES = new Set<string>([
+  ShipmentStatus.AguardandoDescarga,
+  ShipmentStatus.AguardandoPagamentoSaldo,
+  ShipmentStatus.Finalizado,
+]);
+
+// Sincronização O(C + S) — substitui o antigo cargos.map + shipments.filter O(C*S)
 export function syncCargosWithShipments(cargosList: Cargo[], shipmentsList: Shipment[]): Cargo[] {
-  return cargosList.map(cargo => {
-    const activeShipments = shipmentsList.filter(s => s.cargoId === cargo.id && s.status !== ShipmentStatus.Cancelado);
-    const scheduledVolume = activeShipments.reduce((sum, s) => sum + (Number(s.shipmentTonnage) || 0), 0);
-    const loadedVolume = activeShipments
-      .filter(s => Object.values(ShipmentStatus).indexOf(s.status) >= Object.values(ShipmentStatus).indexOf(ShipmentStatus.AguardandoDescarga))
-      .reduce((sum, s) => sum + (Number(s.shipmentTonnage) || 0), 0);
-    
+  const volumeByCargoId = new Map<string, { scheduled: number; loaded: number }>();
+
+  for (const s of shipmentsList) {
+    if (!s.cargoId || s.status === ShipmentStatus.Cancelado) continue;
+    const tonnage = Number(s.shipmentTonnage) || 0;
+    let agg = volumeByCargoId.get(s.cargoId);
+    if (!agg) {
+      agg = { scheduled: 0, loaded: 0 };
+      volumeByCargoId.set(s.cargoId, agg);
+    }
+    agg.scheduled += tonnage;
+    if (LOADED_SHIPMENT_STATUSES.has(s.status)) {
+      agg.loaded += tonnage;
+    }
+  }
+
+  let anyChanged = false;
+  const next = cargosList.map(cargo => {
+    const agg = volumeByCargoId.get(cargo.id);
+    const scheduledVolume = agg ? agg.scheduled : 0;
+    const loadedVolume = agg ? agg.loaded : 0;
+    if (cargo.scheduledVolume === scheduledVolume && cargo.loadedVolume === loadedVolume) {
+      return cargo;
+    }
+    anyChanged = true;
     return {
       ...cargo,
       scheduledVolume,
       loadedVolume,
     };
   });
+
+  return anyChanged ? next : cargosList;
 }
+
+const RECENT_SHIPMENTS_WINDOW_DAYS = 60;
+const getRecentCutoffIso = () =>
+  new Date(Date.now() - RECENT_SHIPMENTS_WINDOW_DAYS * 24 * 60 * 60 * 1000).toISOString();
+
+// Tabelas gerenciadas por módulos próprios (com seus próprios canais Realtime) — nunca disparam recarga global
+const IGNORED_REALTIME_TABLES = new Set([
+  'whatsapp_messages_queue',
+  'whatsapp_message_logs',
+  'whatsapp_instances',
+  'whatsapp_templates',
+  'whatsapp_automation_rules',
+  'financial_invoices',
+  'financial_cost_centers',
+  'financial_cost_types',
+  'loading_orders',
+  'tool_clients',
+  'tool_quotes',
+]);
 
 // ─────────────────────────────────────────────
 
@@ -108,8 +156,64 @@ export function useDatabase(currentUser: User | null) {
   const isAutoClosingCargosRef = useRef(false);
   const [autoClosedCargosInfo, setAutoClosedCargosInfo] = useState<{ count: number; timestamp: number } | null>(null);
 
+  // Referências estáveis para evitar double-fetch quando verifySession() atualiza a referência do objeto currentUser
+  const currentUserRef = useRef<User | null>(currentUser);
+  currentUserRef.current = currentUser;
+  const currentUserId = currentUser?.id ?? null;
+  const currentUserProfile = currentUser?.profile ?? null;
+
+  // Rastreia IDs tocados/excluídos por Realtime durante o carregamento de Fase 2 para nunca sobrescrever eventos ao vivo
+  const loadGenerationRef = useRef(0);
+  const realtimeTouchedRef = useRef<Record<string, Set<string>>>({});
+  const realtimeDeletedRef = useRef<Record<string, Set<string>>>({});
+
+  const markRealtimeTouched = useCallback((table: string, id?: string) => {
+    if (!id) return;
+    if (!realtimeTouchedRef.current[table]) realtimeTouchedRef.current[table] = new Set();
+    realtimeTouchedRef.current[table].add(id);
+  }, []);
+
+  const markRealtimeDeleted = useCallback((table: string, id?: string) => {
+    if (!id) return;
+    if (!realtimeDeletedRef.current[table]) realtimeDeletedRef.current[table] = new Set();
+    realtimeDeletedRef.current[table].add(id);
+  }, []);
+
+  const mergeWithRealtimeSafety = useCallback(<T extends { id: string }>(table: string, prev: T[], fetched: T[]): T[] => {
+    const touched = realtimeTouchedRef.current[table];
+    const deleted = realtimeDeletedRef.current[table];
+    const prevById = new Map<string, T>(prev.map(item => [item.id, item]));
+    const result: T[] = [];
+    const includedIds = new Set<string>();
+
+    // Preserva itens recém inseridos/atualizados por Realtime que ainda não existiam no snapshot fetched
+    if (touched && touched.size > 0) {
+      for (const item of prev) {
+        if (touched.has(item.id) && !(deleted && deleted.has(item.id))) {
+          result.push(item);
+          includedIds.add(item.id);
+        }
+      }
+    }
+
+    for (const item of fetched) {
+      if (!item?.id) continue;
+      if (deleted && deleted.has(item.id)) continue;
+      if (includedIds.has(item.id)) continue;
+      if (touched && touched.has(item.id) && prevById.has(item.id)) {
+        result.push(prevById.get(item.id)!);
+      } else {
+        result.push(item);
+      }
+      includedIds.add(item.id);
+    }
+
+    return result;
+  }, []);
+
   const runAutoCloseInactiveCargos = useCallback(async (sourceCargos: Cargo[]): Promise<Cargo[]> => {
-    if (!currentUser || currentUser.profile === 'Motorista' || currentUser.profile === 'Cliente') {
+    const activeProfile = currentUserProfile;
+    if (!currentUserId || activeProfile === 'Motorista' || activeProfile === 'Cliente') {
       return sourceCargos;
     }
     if (isAutoClosingCargosRef.current) return sourceCargos;
@@ -139,31 +243,23 @@ export function useDatabase(currentUser: User | null) {
     }
 
     return updatedCargos;
-  }, [currentUser]);
+  }, [currentUserId, currentUserProfile]);
 
   const recordRecentShipmentUpdate = useCallback((id: string, status: ShipmentStatus) => {
     recentLocalUpdatesRef.current.set(id, { status, timestamp: Date.now() });
   }, []);
 
-  const loadAllData = useCallback(async (isBackground = false) => {
-    if (!isBackground) setIsLoading(true);
-    setLoadError(null);
-    
-    const timeoutId = setTimeout(() => {
-      console.error('[useDatabase] loadAllData timed out after 15s. Forcing isLoading=false.');
-      setIsLoading(false);
-    }, 15000);
+  // Sincronização leve em background (usada em visibilitychange / online / recuperação Realtime):
+  // atualiza apenas dados ativos/recentes (~1 MB em < 1s) sem apagar o histórico já carregado nem travar a tela
+  const syncActiveDelta = useCallback(async () => {
+    if (!currentUserId) return;
+    const isMotorista = currentUserProfile === 'Motorista';
+    const cutoffIso = getRecentCutoffIso();
 
     try {
-      if (!currentUser) {
-        setIsLoading(false);
-        return;
-      }
-
       const now = Date.now();
-      const mergeWithRecent = (fetchedShipments: Shipment[]) => {
-        if (!isBackground) return fetchedShipments;
-        return fetchedShipments.map(dbShip => {
+      const applyRecentLocalGuard = (fetched: Shipment[]) =>
+        fetched.map(dbShip => {
           const recent = recentLocalUpdatesRef.current.get(dbShip.id);
           if (recent && (now - recent.timestamp < 30000) && dbShip.status !== recent.status) {
             const localShip = shipmentsRef.current.find(s => s.id === dbShip.id);
@@ -173,28 +269,117 @@ export function useDatabase(currentUser: User | null) {
           }
           return dbShip;
         });
-      };
-
-      const isMotorista = currentUser.profile === 'Motorista';
 
       if (isMotorista) {
-        const [
-          dbCargos, dbShipments, dbSettings, dbPermissions,
-          dbProducts, dbClients, dbFreightOffers, dbUsers
-        ] = await Promise.all([
-          fetchCargos(), fetchShipments(), fetchAppSettings(), fetchProfilePermissions(),
-          fetchProducts(), fetchClients(), fetchFreightOffers(), fetchUsers()
+        const [activeCargos, recentShipments, dbOffers] = await Promise.all([
+          fetchActiveCargos(),
+          fetchActiveAndRecentShipments(cutoffIso),
+          fetchFreightOffers(),
         ]);
 
-        const effectiveShipments = mergeWithRecent(dbShipments);
-        const syncedCargos = syncCargosWithShipments(dbCargos, effectiveShipments);
-        setCargos(syncedCargos);
-        cargosRef.current = syncedCargos;
-        setShipments(effectiveShipments);
-        shipmentsRef.current = effectiveShipments;
+        const safeRecent = applyRecentLocalGuard(recentShipments);
+        const recentMap = new Map(safeRecent.map(s => [s.id, s]));
+        setShipments(prev => {
+          const olderPreserved = prev.filter(s => !recentMap.has(s.id));
+          const merged = [...safeRecent, ...olderPreserved];
+          shipmentsRef.current = merged;
+          setCargos(prevCargos => {
+            const activeMap = new Map(activeCargos.map(c => [c.id, c]));
+            const closedPreserved = prevCargos.filter(c => !activeMap.has(c.id));
+            const synced = syncCargosWithShipments([...activeCargos, ...closedPreserved], merged);
+            cargosRef.current = synced;
+            return synced;
+          });
+          return merged;
+        });
+        setFreightOffers(dbOffers);
+      } else {
+        const [activeCargos, recentShipments, dbLocks, dbTickets, dbOffers, dbStays] = await Promise.all([
+          fetchActiveCargos(),
+          fetchActiveAndRecentShipments(cutoffIso),
+          fetchShipmentLocks(),
+          fetchTickets(),
+          fetchFreightOffers(),
+          getAllToolStays(),
+        ]);
+
+        const safeRecent = applyRecentLocalGuard(recentShipments);
+        const recentMap = new Map(safeRecent.map(s => [s.id, s]));
+        setShipments(prev => {
+          const olderPreserved = prev.filter(s => !recentMap.has(s.id));
+          const merged = [...safeRecent, ...olderPreserved];
+          shipmentsRef.current = merged;
+          setCargos(prevCargos => {
+            const activeMap = new Map(activeCargos.map(c => [c.id, c]));
+            const closedPreserved = prevCargos.filter(c => !activeMap.has(c.id));
+            const synced = syncCargosWithShipments([...activeCargos, ...closedPreserved], merged);
+            cargosRef.current = synced;
+            return synced;
+          });
+          return merged;
+        });
+        setActiveLocks(dbLocks);
+        setTickets(dbTickets);
+        setFreightOffers(dbOffers);
+        setStays(dbStays);
+      }
+    } catch (err) {
+      console.warn('[useDatabase] Erro na sincronização leve em background:', err);
+    }
+  }, [currentUserId, currentUserProfile]);
+
+  const loadAllData = useCallback(async (isBackground = false) => {
+    if (isBackground) {
+      await syncActiveDelta();
+      return;
+    }
+
+    if (!currentUserId) {
+      setIsLoading(false);
+      return;
+    }
+
+    const generation = ++loadGenerationRef.current;
+    realtimeTouchedRef.current = {};
+    realtimeDeletedRef.current = {};
+
+    setIsLoading(true);
+    setLoadError(null);
+    
+    const timeoutId = setTimeout(() => {
+      console.error('[useDatabase] loadAllData Fase 1 timed out after 15s. Forcing isLoading=false.');
+      setIsLoading(false);
+    }, 15000);
+
+    const cutoffIso = getRecentCutoffIso();
+    const isMotorista = currentUserProfile === 'Motorista';
+    const hasCachedLogo = Boolean(localStorage.getItem('rodochagas_companyLogo'));
+
+    try {
+      if (isMotorista) {
+        // ─── FASE 1 (CRÍTICA): libera a tela do motorista rapidamente ───
+        const [
+          activeCargos, recentShipments, dbPermissions,
+          dbProducts, dbClients, dbUsers, dbSettings
+        ] = await Promise.all([
+          fetchActiveCargos(),
+          fetchActiveAndRecentShipments(cutoffIso),
+          fetchProfilePermissions(),
+          fetchProducts(),
+          fetchClients(),
+          fetchUsers(),
+          hasCachedLogo ? Promise.resolve(null) : fetchAppSettings(),
+        ]);
+
+        if (generation !== loadGenerationRef.current) return;
+
+        const syncedActiveCargos = syncCargosWithShipments(activeCargos, recentShipments);
+        setCargos(syncedActiveCargos);
+        cargosRef.current = syncedActiveCargos;
+        setShipments(recentShipments);
+        shipmentsRef.current = recentShipments;
         setProducts(dbProducts);
         setClients(dbClients);
-        setFreightOffers(dbFreightOffers);
         setUsers(dbUsers);
 
         if (dbPermissions) setProfilePermissions(dbPermissions);
@@ -203,34 +388,76 @@ export function useDatabase(currentUser: User | null) {
           if (dbSettings.theme_image) setThemeImage(dbSettings.theme_image);
         }
 
+        clearTimeout(timeoutId);
+        setIsLoading(false);
+
+        // ─── FASE 2 (BACKGROUND SILENCIOSO): histórico restante e ofertas ───
+        void Promise.all([
+          fetchClosedCargos(),
+          fetchOlderHistoricalShipments(cutoffIso),
+          fetchFreightOffers(),
+          hasCachedLogo ? fetchAppSettings() : Promise.resolve(null),
+        ]).then(([closedCargos, olderShipments, dbOffers, bgSettings]) => {
+          if (generation !== loadGenerationRef.current) return;
+
+          setShipments(prev => {
+            const existingIds = new Set(prev.map(s => s.id));
+            const deleted = realtimeDeletedRef.current['shipments'];
+            const extra = olderShipments.filter(s => !existingIds.has(s.id) && !(deleted && deleted.has(s.id)));
+            const merged = extra.length > 0 ? [...prev, ...extra] : prev;
+            shipmentsRef.current = merged;
+
+            setCargos(prevCargos => {
+              const existingCargoIds = new Set(prevCargos.map(c => c.id));
+              const deletedCargos = realtimeDeletedRef.current['cargos'];
+              const extraCargos = closedCargos.filter(c => !existingCargoIds.has(c.id) && !(deletedCargos && deletedCargos.has(c.id)));
+              const mergedCargos = extraCargos.length > 0 ? [...prevCargos, ...extraCargos] : prevCargos;
+              const synced = syncCargosWithShipments(mergedCargos, merged);
+              cargosRef.current = synced;
+              return synced;
+            });
+
+            return merged;
+          });
+
+          setFreightOffers(prev => mergeWithRealtimeSafety('freight_offers', prev, dbOffers));
+          if (bgSettings) {
+            if (bgSettings.company_logo) setCompanyLogo(bgSettings.company_logo);
+            if (bgSettings.theme_image) setThemeImage(bgSettings.theme_image);
+          }
+        }).catch(bgErr => {
+          console.warn('[useDatabase] Aviso na Fase 2 (motorista):', bgErr);
+        });
+
       } else {
+        // ─── FASE 1 (CRÍTICA — < 1,5s): somente dados essenciais e ativos para liberar a tela já interativa ───
         const [
-          dbClients, dbOwners, dbDrivers, dbVehicles, dbProducts, dbCargos, 
-          dbShipments, dbUsers, dbTickets, dbPermissions, dbSettings, dbLocks, dbBranches,
-          dbStays, dbFreightOffers
+          dbClients, dbProducts, activeCargos, recentShipments,
+          dbUsers, dbTickets, dbPermissions, dbLocks, dbBranches, dbSettings
         ] = await Promise.all([
-          fetchClients(), fetchOwners(), fetchDrivers(), fetchVehicles(), fetchProducts(),
-          fetchCargos(), fetchShipments(), fetchUsers(), fetchTickets(),
-          fetchProfilePermissions(), fetchAppSettings(), fetchShipmentLocks(),
-          fetchBranches(), getAllToolStays(), fetchFreightOffers()
+          fetchClients(),
+          fetchProducts(),
+          fetchActiveCargos(),
+          fetchActiveAndRecentShipments(cutoffIso),
+          fetchUsers(),
+          fetchTickets(),
+          fetchProfilePermissions(),
+          fetchShipmentLocks(),
+          fetchBranches(),
+          hasCachedLogo ? Promise.resolve(null) : fetchAppSettings(),
         ]);
 
-        const effectiveShipments = mergeWithRecent(dbShipments);
-        const syncedCargos = syncCargosWithShipments(dbCargos, effectiveShipments);
-        const finalCargos = await runAutoCloseInactiveCargos(syncedCargos);
+        if (generation !== loadGenerationRef.current) return;
+
+        const syncedActiveCargos = syncCargosWithShipments(activeCargos, recentShipments);
         setClients(dbClients);
-        setOwners(dbOwners);
-        setDrivers(dbDrivers);
-        setVehicles(dbVehicles);
         setProducts(dbProducts);
-        setCargos(finalCargos);
-        cargosRef.current = finalCargos;
-        setShipments(effectiveShipments);
-        shipmentsRef.current = effectiveShipments;
+        setCargos(syncedActiveCargos);
+        cargosRef.current = syncedActiveCargos;
+        setShipments(recentShipments);
+        shipmentsRef.current = recentShipments;
         setUsers(dbUsers);
         setTickets(dbTickets);
-        setFreightOffers(dbFreightOffers);
-        setStays(dbStays);
         setBranches(dbBranches);
         setActiveLocks(dbLocks);
 
@@ -240,10 +467,77 @@ export function useDatabase(currentUser: User | null) {
           if (dbSettings.theme_image) setThemeImage(dbSettings.theme_image);
         }
 
-        setNextIds(calculateNextIds(
-          dbClients, dbOwners, dbDrivers, dbVehicles,
-          dbProducts, dbShipments, finalCargos, dbUsers, dbTickets, dbBranches, dbFreightOffers
-        ));
+        // Libera o sistema imediatamente após a Fase 1!
+        clearTimeout(timeoutId);
+        setIsLoading(false);
+
+        // Regra de encerramento automático de cargas inativas (30+ dias) roda sem travar o boot
+        void runAutoCloseInactiveCargos(syncedActiveCargos).then(finalActiveCargos => {
+          if (generation !== loadGenerationRef.current) return;
+          if (finalActiveCargos !== syncedActiveCargos) {
+            const closedById = new Map(finalActiveCargos.map(c => [c.id, c]));
+            setCargos(prev => {
+              const updated = prev.map(c => closedById.get(c.id) || c);
+              cargosRef.current = updated;
+              return updated;
+            });
+          }
+        });
+
+        // ─── FASE 2 (BACKGROUND SILENCIOSO): histórico completo, veículos, motoristas, proprietários, estadias e ofertas ───
+        void Promise.all([
+          fetchOwners(),
+          fetchDrivers(),
+          fetchVehicles(),
+          fetchClosedCargos(),
+          fetchOlderHistoricalShipments(cutoffIso),
+          getAllToolStays(),
+          fetchFreightOffers(),
+          hasCachedLogo ? fetchAppSettings() : Promise.resolve(null),
+        ]).then(([
+          dbOwners, dbDrivers, dbVehicles, closedCargos,
+          olderShipments, dbStays, dbFreightOffers, bgSettings
+        ]) => {
+          if (generation !== loadGenerationRef.current) return;
+
+          setOwners(prev => mergeWithRealtimeSafety('owners', prev, dbOwners));
+          setDrivers(prev => mergeWithRealtimeSafety('drivers', prev, dbDrivers));
+          setVehicles(prev => mergeWithRealtimeSafety('vehicles', prev, dbVehicles));
+          setStays(dbStays);
+          setFreightOffers(prev => mergeWithRealtimeSafety('freight_offers', prev, dbFreightOffers));
+
+          if (bgSettings) {
+            if (bgSettings.company_logo) setCompanyLogo(bgSettings.company_logo);
+            if (bgSettings.theme_image) setThemeImage(bgSettings.theme_image);
+          }
+
+          setShipments(prev => {
+            const existingIds = new Set(prev.map(s => s.id));
+            const deleted = realtimeDeletedRef.current['shipments'];
+            const extra = olderShipments.filter(s => !existingIds.has(s.id) && !(deleted && deleted.has(s.id)));
+            const merged = extra.length > 0 ? [...prev, ...extra] : prev;
+            shipmentsRef.current = merged;
+
+            setCargos(prevCargos => {
+              const existingCargoIds = new Set(prevCargos.map(c => c.id));
+              const deletedCargos = realtimeDeletedRef.current['cargos'];
+              const extraCargos = closedCargos.filter(c => !existingCargoIds.has(c.id) && !(deletedCargos && deletedCargos.has(c.id)));
+              const mergedCargos = extraCargos.length > 0 ? [...prevCargos, ...extraCargos] : prevCargos;
+              const synced = syncCargosWithShipments(mergedCargos, merged);
+              cargosRef.current = synced;
+              return synced;
+            });
+
+            return merged;
+          });
+
+          setNextIds(calculateNextIds(
+            dbClients, dbOwners, dbDrivers, dbVehicles,
+            dbProducts, [...shipmentsRef.current, ...olderShipments], [...cargosRef.current, ...closedCargos], dbUsers, dbTickets, dbBranches, dbFreightOffers
+          ));
+        }).catch(bgErr => {
+          console.warn('[useDatabase] Aviso no carregamento de histórico em background (Fase 2):', bgErr);
+        });
       }
 
     } catch (err) {
@@ -253,11 +547,11 @@ export function useDatabase(currentUser: User | null) {
       clearTimeout(timeoutId);
       setIsLoading(false);
     }
-  }, [currentUser, runAutoCloseInactiveCargos]);
+  }, [currentUserId, currentUserProfile, mergeWithRealtimeSafety, runAutoCloseInactiveCargos, syncActiveDelta]);
 
   // Verificação periódica (a cada 15 min) para encerrar cargas que completarem 30 dias sem programação com o sistema aberto
   useEffect(() => {
-    if (!currentUser || currentUser.profile === 'Motorista' || currentUser.profile === 'Cliente') return;
+    if (!currentUserId || currentUserProfile === 'Motorista' || currentUserProfile === 'Cliente') return;
     const interval = setInterval(async () => {
       const currentList = cargosRef.current;
       if (!currentList || currentList.length === 0) return;
@@ -268,12 +562,13 @@ export function useDatabase(currentUser: User | null) {
       }
     }, 15 * 60 * 1000);
     return () => clearInterval(interval);
-  }, [currentUser, runAutoCloseInactiveCargos]);
+  }, [currentUserId, currentUserProfile, runAutoCloseInactiveCargos]);
 
   useEffect(() => {
-    if (currentUser) {
+    if (currentUserId) {
       loadAllData();
     } else {
+      loadGenerationRef.current++;
       setIsLoading(false);
       fetchAppSettings().then(settings => {
         if (settings) {
@@ -282,7 +577,7 @@ export function useDatabase(currentUser: User | null) {
         }
       });
     }
-  }, [currentUser, loadAllData]);
+  }, [currentUserId, loadAllData]);
 
   // Real-time integration com Atualizações Cirúrgicas (Surgical Updates)
   const shipmentsRef = useRef<Shipment[]>([]);
@@ -296,9 +591,9 @@ export function useDatabase(currentUser: User | null) {
     cargosRef.current = cargos;
   }, [cargos]);
 
-  // Sincronização automática em background ao retornar à aba ou reconectar à rede (com cooldown para estabilidade no iOS/Android)
+  // Sincronização automática leve em background ao retornar à aba ou reconectar à rede (mantém Realtime sempre em dia)
   useEffect(() => {
-    if (!currentUser) return;
+    if (!currentUserId) return;
 
     let lastBgSyncAt = Date.now();
     const BG_SYNC_COOLDOWN_MS = 60 * 1000;
@@ -321,8 +616,8 @@ export function useDatabase(currentUser: User | null) {
       }
 
       lastBgSyncAt = now;
-      console.log(`[useDatabase] ${reason}. Sincronizando dados em background...`);
-      loadAllData(true);
+      console.log(`[useDatabase] ${reason}. Sincronizando dados ativos em background...`);
+      syncActiveDelta();
     };
 
     const handleVisibilityChange = () => {
@@ -342,15 +637,23 @@ export function useDatabase(currentUser: User | null) {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('online', handleOnline);
     };
-  }, [currentUser, loadAllData]);
+  }, [currentUserId, syncActiveDelta]);
 
   // Real-time integration com Atualizações Imediatas e Sincronização Cruzada (Cross-Entity Sync)
   useEffect(() => {
-    if (!currentUser) return;
+    if (!currentUserId) return;
 
     const handlePostgresChange = async (payload: any) => {
       const { table, eventType, new: newRow, old: oldRow } = payload;
+      if (IGNORED_REALTIME_TABLES.has(table)) return;
+
       console.log(`[useDatabase] Realtime ${eventType} em ${table}`);
+
+      if (eventType === 'DELETE') {
+        markRealtimeDeleted(table, oldRow?.id);
+      } else if (newRow?.id) {
+        markRealtimeTouched(table, newRow.id);
+      }
 
       try {
         switch (table) {
@@ -659,12 +962,12 @@ export function useDatabase(currentUser: User | null) {
           }
 
           default:
-            // Tabela desconhecida: recarga em background
-            loadAllData(true);
+            // Tabelas auxiliares fora do núcleo do useDatabase não devem disparar recarga global
+            console.debug(`[useDatabase] Evento Realtime ignorado para tabela auxiliar: ${table}`);
         }
       } catch (err) {
         console.error(`[useDatabase] Erro ao processar evento realtime de ${table}:`, err);
-        loadAllData(true);
+        syncActiveDelta();
       }
     };
 
@@ -675,15 +978,15 @@ export function useDatabase(currentUser: User | null) {
       .subscribe((status, err) => {
         console.log(`[useDatabase] Realtime status: ${status}`, err || '');
         if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          console.warn('[useDatabase] Conexão Realtime interrompida. Executando sincronização em background...');
-          loadAllData(true);
+          console.warn('[useDatabase] Conexão Realtime interrompida. Executando sincronização leve em background...');
+          syncActiveDelta();
         }
       });
 
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [currentUser, loadAllData]);
+  }, [currentUserId, syncActiveDelta, markRealtimeTouched, markRealtimeDeleted]);
 
   return {
     clients, setClients,

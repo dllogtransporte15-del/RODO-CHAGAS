@@ -37,6 +37,14 @@ export default defineConfig({
         skipWaiting: false,
         clientsClaim: false,
         cleanupOutdatedCaches: true,
+        globPatterns: [
+          'index.html',
+          'manifest.webmanifest',
+          'vite.svg',
+          'assets/index-*.{js,css}',
+          'assets/vendor-react-*.js',
+          'assets/vendor-supabase-*.js',
+        ],
         runtimeCaching: []
       },
       devOptions: {
@@ -54,7 +62,12 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes('node_modules')) {
-            if (id.includes('react') || id.includes('react-dom') || id.includes('react-router-dom')) {
+            if (id.includes('leaflet') || id.includes('@vis.gl')) {
+              return 'vendor-maps';
+            }
+            if (
+              /[\\/]node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/.test(id)
+            ) {
               return 'vendor-react';
             }
             if (id.includes('@supabase')) {
@@ -63,8 +76,14 @@ export default defineConfig({
             if (id.includes('lucide-react')) {
               return 'vendor-icons';
             }
-            if (id.includes('jspdf') || id.includes('xlsx')) {
+            if (id.includes('jspdf') || id.includes('xlsx') || id.includes('html2canvas')) {
               return 'vendor-export';
+            }
+            if (id.includes('pdfjs-dist')) {
+              return 'vendor-pdf';
+            }
+            if (id.includes('@google/genai')) {
+              return 'vendor-genai';
             }
           }
         }

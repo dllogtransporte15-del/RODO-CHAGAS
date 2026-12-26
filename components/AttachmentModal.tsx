@@ -33,7 +33,8 @@ interface AttachmentModalProps {
   onDeleteAttachment?: (shipmentId: string, url: string) => void;
 }
 
-declare const L: any;
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 
 const fiscalDocTypes = ['Nota Fiscal', 'CT-e', 'MDF-e', 'Carta Frete', 'Outros'];
 const allowedDocsForClient = [

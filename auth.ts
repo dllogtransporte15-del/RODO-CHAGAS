@@ -2,7 +2,7 @@
 import type { User, Page, ProfilePermissions, CrudPermissions, FeaturePermissionKey } from './types';
 import { UserProfile } from './types';
 
-const allPages: Page[] = ['dashboard', 'clients', 'owners', 'embarcadores', 'drivers', 'vehicles', 'loads', 'products', 'shippers-receivers', 'shipments', 'financial', 'financial-payables', 'financial-receivables', 'financial-invoices', 'financial-ofx', 'financial-treasury', 'financial-result-1', 'financial-result-2', 'financial-result-3', 'financial-control-shipments', 'financial-control-banking', 'financial-control-fiscal', 'reports', 'operational-loads', 'operational-map', 'users-register', 'commissions', 'appearance', 'shipment-history', 'load-history', 'layover-calculator', 'freight-quote', 'ai-assistant', 'tools-history', 'branches', 'system-monitor', 'freight-offers-history', 'operational-intelligence', 'whatsapp', 'messenger', 'corporate-email', 'webmail-window'];
+const allPages: Page[] = ['dashboard', 'clients', 'owners', 'embarcadores', 'drivers', 'vehicles', 'loads', 'products', 'shippers-receivers', 'shipments', 'financial', 'financial-payables', 'financial-receivables', 'financial-invoices', 'financial-ofx', 'financial-treasury', 'financial-result-1', 'financial-result-2', 'financial-result-3', 'financial-control-banking', 'financial-control-fiscal', 'reports', 'operational-loads', 'operational-map', 'users-register', 'commissions', 'appearance', 'shipment-history', 'load-history', 'layover-calculator', 'freight-quote', 'ai-assistant', 'tools-history', 'branches', 'system-monitor', 'freight-offers-history', 'operational-intelligence', 'whatsapp', 'messenger', 'corporate-email', 'webmail-window'];
 
 export const INTERNAL_JOB_FUNCTIONS = [
   'Diretor',

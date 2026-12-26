@@ -15,16 +15,13 @@ import {
   getStandardPeriodRange,
 } from '../../utils';
 import { PeriodFilterBar } from '../common/PeriodFilterBar';
-import { computeFinancialParityReport } from '../../utils/financialParityChecker';
-import { FinancialParityBanner } from './FinancialParityBanner';
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
 import {
   calculateTacTaxDeductions,
   getShipmentPixAdvanceAndBalance,
   isDriverFreightPlusToll,
 } from '../../utils/freightCalculation';
-import { resolveTranscunhaBranch } from './ControlShipmentsTab';
-import { resolveShipmentIcmsGuiaAntecipada } from '../../utils/billingBranch';
+import { resolveTranscunhaBranch, resolveShipmentIcmsGuiaAntecipada } from '../../utils/billingBranch';
 import {
   fetchSecondResultConfig,
   saveSecondResultConfig,
@@ -247,18 +244,6 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
       0;
     setEditingSeguroAmbiental(val.toFixed(2));
   }, [monthKey, persistedConfig]);
-
-  // Auditoria de sincronia entre 2º Resultado e Planilha Controladoria
-  const parityReport = useMemo(() => {
-    return computeFinancialParityReport({
-      shipments,
-      cargos,
-      branches,
-      stays,
-      startDate,
-      endDate,
-    });
-  }, [shipments, cargos, branches, stays, startDate, endDate]);
 
   // Cálculos completos das Etapas 1 e 2 em cascata
   const calc = useMemo(() => {
@@ -905,12 +890,6 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
         onCustomEndChange={setCustomEndDate}
         startDate={startDate}
         endDate={endDate}
-        extraRight={
-          <FinancialParityBanner
-            report={parityReport}
-            contextLabel="2º Resultado × Planilha"
-          />
-        }
       />
 
       {saveFeedback && (

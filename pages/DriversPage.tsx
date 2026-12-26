@@ -9,8 +9,7 @@ import type { Driver, Owner, User, ProfilePermissions, Shipment, Cargo } from '.
 import { DriverClassification } from '../types';
 import { can } from '../auth';
 
-// For reading XLS files
-declare const XLSX: any;
+import * as XLSX from 'xlsx';
 
 interface DriversPageProps {
   drivers: Driver[];

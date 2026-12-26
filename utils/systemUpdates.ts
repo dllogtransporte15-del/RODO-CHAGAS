@@ -20,6 +20,45 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_26_v2_11_0',
+    version: 'v2.11.0',
+    date: '26/12/2026',
+    title: 'Alta Performance Global, Novo Financeiro, Automação WhatsApp/E-mail & Melhorias em Cargas',
+    summary: 'Grande evolução de velocidade e produtividade em todo o sistema: abertura muito mais rápida com Realtime preservado, novos tipos de conjunto e Prompt Fretebras atualizado, duplicação e encerramento automático de cargas, além do módulo Financeiro reformulado com integração de WhatsApp e E-mail Corporativo.',
+    items: [
+      {
+        category: 'improvement',
+        title: 'Sistema até 5× Mais Rápido na Abertura e Navegação (Realtime 100% Ativo)',
+        description: 'Reestruturação completa do carregamento em 2 fases, consultas paralelas no banco, bundle inicial reduzido em 86% e CSS estático compilado no build — abrindo a tela em poucos segundos e mantendo todas as atualizações em tempo real funcionando sem precisar recarregar a página.'
+      },
+      {
+        category: 'feature',
+        title: 'Duplicação de Cargas & Encerramento Automático (30 Dias)',
+        description: 'Nova ação "Duplicar" para criar novas cargas reaproveitando todos os dados de uma carga existente com edição imediata, além da regra automática que finaliza cargas após 30 dias sem nova programação.'
+      },
+      {
+        category: 'improvement',
+        title: 'Nova Padronização de Tipos de Conjunto & Prompt Fretebras',
+        description: 'Reorganização oficial dos 11 Tipos de Conjunto (do Truck 3 Eixos - 14 ton ao Rodotrem 9 Eixos - 50 ton), atualização dos cadastros de veículos existentes e novo mapeamento automático para o Prompt Fretebras.'
+      },
+      {
+        category: 'feature',
+        title: 'Módulo Financeiro Reformulado & Leitura Automática de CT-e',
+        description: 'Gestão integrada de Contas a Pagar e a Receber com regras reais de adiantamento, saldo e atraso (>6h em Ag. Adiantamento e >72h em Ag. Saldo), extração automática do nº real do CT-e via PDF, 1º/2º/3º Resultados, Controladoria Fiscal e Bancária/OFX com dados 100% reais.'
+      },
+      {
+        category: 'feature',
+        title: 'Mensageiro WhatsApp & E-mail Corporativo Integrados',
+        description: 'Novos módulos de comunicação e automação de notificações por WhatsApp e E-mail nas transições de status dos embarques, além de comissões de supervisão e embarcadores unificadas nos relatórios.'
+      },
+      {
+        category: 'security',
+        title: 'Controle de Acesso Restrito ao Módulo Financeiro',
+        description: 'A janela Financeiro e todas as suas sub-abas passam a ser exclusivas para os perfis Administrador do Sistema e Desenvolvedor, com navegação mais leve por carregamento sob demanda.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_11_25_v2_10_0',
     version: 'v2.10.0',
     date: '25/11/2026',
