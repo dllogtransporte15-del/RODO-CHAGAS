@@ -539,19 +539,28 @@ export function parseDateToYmd(dateStr?: string | null): string | null {
 
 export function getShipmentEffectiveDate(shipment?: { status?: any; cteEmissionDate?: string; documents?: any; statusHistory?: any[]; scheduledDate?: string; createdAt?: string } | null): string | null {
   if (!shipment) return null;
-  const cteEmission = getShipmentCteEmissionDate(shipment);
-  if (cteEmission) {
-    const ymd = parseDateToYmd(cteEmission);
-    if (ymd) return ymd;
-  }
+  // Segue a mesma regra do Relatório: data em que atingiu Ag. Nota (efetivação)
   const effectiveEntry = shipment.statusHistory?.find((h: any) =>
     h.status === 'AguardandoNota' || h.status === 'Ag. Nota' || h.status === 'Aguardando Nota'
   );
-  if (effectiveEntry?.timestamp) return effectiveEntry.timestamp.substring(0, 10);
+  if (effectiveEntry?.timestamp) {
+    return parseDateToYmd(effectiveEntry.timestamp) || effectiveEntry.timestamp.substring(0, 10);
+  }
+  const effectiveStatuses = new Set([
+    'AguardandoNota', 'Ag. Nota', 'Aguardando Nota',
+    'AguardandoAdiantamento', 'Ag. Adiantamento',
+    'AguardandoAgendamento', 'Ag. Agendamento',
+    'AguardandoDescarga', 'Ag. Descarga',
+    'AguardandoPagamentoSaldo', 'Ag. Saldo',
+    'Finalizado',
+  ]);
+  if (shipment.status && effectiveStatuses.has(String(shipment.status)) && shipment.createdAt) {
+    return parseDateToYmd(shipment.createdAt) || shipment.createdAt.substring(0, 10);
+  }
   if (shipment.scheduledDate) {
     return parseDateToYmd(shipment.scheduledDate) || shipment.scheduledDate.substring(0, 10);
   }
-  if (shipment.createdAt) return shipment.createdAt.substring(0, 10);
+  if (shipment.createdAt) return parseDateToYmd(shipment.createdAt) || shipment.createdAt.substring(0, 10);
   return null;
 }
 

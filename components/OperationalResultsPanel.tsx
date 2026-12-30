@@ -1,8 +1,10 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import type { Shipment, Cargo, Client, User } from '../types';
+import { ShipmentStatus } from '../types';
 import { isShipmentEffective } from './reports/ShipperReport';
-import { getShipmentCompanyTotal } from '../utils/freightPricing';
+import { getShipmentCompanyTotal, isShipmentFixedFreight } from '../utils/freightPricing';
 import { getShipmentRequesterUser } from '../utils/shipperUtils';
+import type { StayRecord } from '../utils/toolStorage';
 import {
   Truck,
   TrendingUp,
@@ -31,6 +33,7 @@ interface OperationalResultsPanelProps {
   cargos: Cargo[];
   clients: Client[];
   users: User[];
+  stays?: StayRecord[];
 }
 
 type PeriodSelection =
@@ -105,7 +108,15 @@ function formatFullCurrency(value: number): string {
 }
 
 function getShipmentResultDateKey(s: Shipment): string | null {
-  return toDateKey(s.scheduledDate) || toDateKey(s.createdAt);
+  // Segue a mesma regra do Relatório: data de efetivação (entrada em Ag. Nota)
+  const effectiveEntry = s.statusHistory?.find(h => h.status === ShipmentStatus.AguardandoNota);
+  if (effectiveEntry?.timestamp) return toDateKey(effectiveEntry.timestamp);
+
+  if (isShipmentEffective(s) && s.createdAt) {
+    return toDateKey(s.createdAt);
+  }
+
+  return toDateKey(s.scheduledDate);
 }
 
 interface PeriodStats {
@@ -172,6 +183,7 @@ const OperationalResultsPanel: React.FC<OperationalResultsPanelProps> = ({
   cargos,
   clients,
   users,
+  stays = [],
 }) => {
   const now = useMemo(() => new Date(), []);
   const currentYear = now.getFullYear();
@@ -202,6 +214,17 @@ const OperationalResultsPanel: React.FC<OperationalResultsPanelProps> = ({
 
   const cargoMap = useMemo(() => new Map(cargos.map(c => [c.id, c])), [cargos]);
   const clientMap = useMemo(() => new Map(clients.map(c => [c.id, c])), [clients]);
+  const staysByShipment = useMemo(() => {
+    const map = new Map<string, { revenue: number; paid: number }>();
+    for (const stay of stays) {
+      if (!stay.shipmentId) continue;
+      const cur = map.get(stay.shipmentId) || { revenue: 0, paid: 0 };
+      cur.revenue += stay.approvedValue || 0;
+      cur.paid += stay.driverPaidValue || 0;
+      map.set(stay.shipmentId, cur);
+    }
+    return map;
+  }, [stays]);
 
   // Pre-compute effective shipments with revenue, cost, tonnage, and dateKey
   const effectiveEntries = useMemo(() => {
@@ -220,9 +243,18 @@ const OperationalResultsPanel: React.FC<OperationalResultsPanelProps> = ({
       const dateKey = getShipmentResultDateKey(s);
       if (!dateKey) continue;
       const cargo = cargoMap.get(s.cargoId);
-      const revenue = getShipmentCompanyTotal(s, cargo);
-      const cost = Number(s.driverFreightValue) || 0;
       const tonnage = Number(s.shipmentTonnage) || 0;
+      const isFixed = isShipmentFixedFreight(s, cargo);
+      const companyVal = getShipmentCompanyTotal(s, cargo);
+      const driverRate = Number(s.driverFreightRateSnapshot) || Number(cargo?.driverFreightValuePerTon) || 0;
+      const driverVal = isFixed
+        ? (Number(s.driverFreightValue) || (driverRate * tonnage))
+        : (driverRate * tonnage);
+      const commissionRate = Number(cargo?.salespersonCommissionPerTon) || 0;
+      const commissionVal = commissionRate * tonnage;
+      const stayTotals = staysByShipment.get(s.id) || { revenue: 0, paid: 0 };
+      const revenue = companyVal + stayTotals.revenue;
+      const cost = driverVal + commissionVal + stayTotals.paid;
       const [yStr, mStr] = dateKey.split('-');
       list.push({
         s,
@@ -235,7 +267,7 @@ const OperationalResultsPanel: React.FC<OperationalResultsPanelProps> = ({
       });
     }
     return list;
-  }, [shipments, cargoMap]);
+  }, [shipments, cargoMap, staysByShipment]);
 
   // Available years
   const availableYears = useMemo(() => {

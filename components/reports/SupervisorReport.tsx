@@ -747,6 +747,17 @@ const SupervisorReport: React.FC<SupervisorReportProps> = ({ shipments, cargos, 
     let grossDriver = 0;
     let netProfit = 0;
     let netRevenue = 0;
+    const uniqueCommercialShipments = new Map<string, ShipmentCommissionDetail>();
+
+    filteredStats.forEach(stat => {
+      if (stat.user.profile === UserProfile.AgenciadorLider) {
+        stat.shipmentDetails.forEach(detail => {
+          if (!uniqueCommercialShipments.has(detail.shipment.id)) {
+            uniqueCommercialShipments.set(detail.shipment.id, detail);
+          }
+        });
+      }
+    });
 
     uniqueShipments.forEach(detail => {
       tonnage += detail.tonnage;
@@ -754,6 +765,11 @@ const SupervisorReport: React.FC<SupervisorReportProps> = ({ shipments, cargos, 
       grossDriver += detail.grossDriverFreight;
       netProfit += detail.netProfit;
       netRevenue += detail.netRevenue;
+    });
+
+    let commercialNetProfit = 0;
+    uniqueCommercialShipments.forEach(detail => {
+      commercialNetProfit += detail.netProfit;
     });
 
     return {
@@ -765,6 +781,7 @@ const SupervisorReport: React.FC<SupervisorReportProps> = ({ shipments, cargos, 
       grossDriver,
       netProfit,
       netRevenue,
+      commercialNetProfit,
     };
   }, [filteredStats]);
 
@@ -1195,7 +1212,7 @@ const SupervisorReport: React.FC<SupervisorReportProps> = ({ shipments, cargos, 
       </div>
 
       {/* CARDS DE KPIS CONSOLIDADOS */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
         {/* Card 1: Cargas Ativas */}
         <div className="p-3.5 rounded-xl bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 shadow-xs flex items-center gap-3">
           <div className="p-2.5 rounded-lg bg-blue-50 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400 shrink-0">
@@ -1218,14 +1235,26 @@ const SupervisorReport: React.FC<SupervisorReportProps> = ({ shipments, cargos, 
           </div>
         </div>
 
-        {/* Card 3: Lucro Líquido Geral */}
+        {/* Card 3: Resultado Supervisores */}
         <div className="p-3.5 rounded-xl bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 shadow-xs flex items-center gap-3">
           <div className="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400 shrink-0">
             <DollarSignIcon className="w-4 h-4" />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Lucro Líquido Operações</p>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Resultado Supervisores</p>
             <p className="text-base font-black text-gray-900 dark:text-white truncate">{formatCurrency(totals.netProfit)}</p>
+          </div>
+        </div>
+
+        {/* Card 4: Resultado Comercial (Gestor GO) */}
+        <div className="p-3.5 rounded-xl bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 shadow-xs flex items-center gap-3">
+          <div className="p-2.5 rounded-lg bg-indigo-50 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400 shrink-0">
+            <DollarSignIcon className="w-4 h-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Resultado Comercial</p>
+            <p className="text-base font-black text-gray-900 dark:text-white truncate">{formatCurrency(totals.commercialNetProfit)}</p>
+            <p className="text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold truncate">Gestor GO</p>
           </div>
         </div>
 

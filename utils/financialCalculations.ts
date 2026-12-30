@@ -3,7 +3,7 @@ import { ShipmentStatus, UserProfile } from '../types';
 import type { StayRecord } from './toolStorage';
 import { isStayForShipment } from '../utils';
 import { getShipmentPixAdvanceAndBalance, isShipment100PercentAdvance } from './freightCalculation';
-import { getShipmentCompanyTotal } from './freightPricing';
+import { getShipmentCompanyTotal, isShipmentFixedFreight } from './freightPricing';
 
 export interface FirstLevelFinancialResult {
   totalGrossRevenue: number;     // Faturamento Bruto (Frete Empresa)
@@ -64,13 +64,12 @@ export interface ShipmentControlItem {
 export function calculateFirstResult(shipments: Shipment[], cargos: Cargo[], stays?: StayRecord[]): FirstLevelFinancialResult {
   const cargoMap = new Map(cargos.map(c => [c.id, c]));
 
-  const validShipments = shipments.filter(s => 
-    s.status !== ShipmentStatus.Cancelado
-  );
+  const validShipments = shipments.filter(s => isShipmentEffective(s));
 
   let totalGrossRevenue = 0;
   let totalTaxes = 0;
   let totalDriverCosts = 0;
+  let totalSalespersonCommission = 0;
   let totalTollCosts = 0;
   let totalTonnage = 0;
 
@@ -93,7 +92,18 @@ export function calculateFirstResult(shipments: Shipment[], cargos: Cargo[], sta
     const icms = s.icmsValue ?? (cargo?.icmsPercentage ? (companyTotal * cargo.icmsPercentage / 100) : 0);
     totalTaxes += icms;
 
-    // Frete Motorista + Acréscimos Avulsos (Diárias, Estadia, Bônus)
+    // Comissão de vendedor (mesma regra do Relatório)
+    const commissionRate = Number(cargo?.salespersonCommissionPerTon) || 0;
+    totalSalespersonCommission += commissionRate * ton;
+
+    // Frete Motorista (respeita Frete Fechado e fallback taxa x tonelagem)
+    const isFixed = isShipmentFixedFreight(s, cargo);
+    const driverRate = Number(s.driverFreightRateSnapshot) || Number(cargo?.driverFreightValuePerTon) || 0;
+    const baseDriverFreight = isFixed
+      ? (Number(s.driverFreightValue) || (driverRate * ton))
+      : (driverRate * ton);
+
+    // Acréscimos Avulsos (Diárias, Estadia, Bônus)
     const rawExtra = Array.isArray(s.driverExtraPayments) ? s.driverExtraPayments : [];
     let stayExtra = 0;
     let otherExtra = 0;
@@ -121,7 +131,7 @@ export function calculateFirstResult(shipments: Shipment[], cargos: Cargo[], sta
     const effectiveStayExtra = Math.max(0, stayExtra - stayAlreadyCounted);
     const effectiveDriverExtra = otherExtra + effectiveStayExtra;
 
-    totalDriverCosts += (s.driverFreightValue || 0) + demurrageDriverPaid + effectiveDriverExtra;
+    totalDriverCosts += baseDriverFreight + demurrageDriverPaid + effectiveDriverExtra;
 
     // Pedágio com limite de sanidade
     const rawToll = Number(s.tollValue);
@@ -130,7 +140,7 @@ export function calculateFirstResult(shipments: Shipment[], cargos: Cargo[], sta
   }
 
   const netRevenue = Math.max(0, totalGrossRevenue - totalTaxes);
-  const contributionMargin = netRevenue - (totalDriverCosts + totalTollCosts);
+  const contributionMargin = netRevenue - (totalDriverCosts + totalTollCosts + totalSalespersonCommission);
   const contributionMarginPercent = totalGrossRevenue > 0 ? (contributionMargin / totalGrossRevenue) * 100 : 0;
 
   return {

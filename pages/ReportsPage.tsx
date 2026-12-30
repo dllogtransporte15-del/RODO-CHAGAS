@@ -7,9 +7,10 @@ import { BriefcaseIcon } from '../components/icons/BriefcaseIcon';
 import { ShipIcon } from '../components/icons/ShipIcon';
 import { UsersIcon } from '../components/icons/UsersIcon';
 import { ClockIcon } from '../components/icons/ClockIcon';
-import { Filter, X, Calendar, DollarSign, Package, CheckCircle, Building2, TrendingUp } from 'lucide-react';
+import { Filter, X, Calendar, DollarSign, Package, CheckCircle, Building2, TrendingUp, Calculator } from 'lucide-react';
 import SalespersonReport from '../components/reports/SalespersonReport';
 import SupervisorReport from '../components/reports/SupervisorReport';
+import OperationProfitReport from '../components/reports/OperationProfitReport';
 import ShipperReport from '../components/reports/ShipperReport';
 import ClientReport from '../components/reports/ClientReport';
 import OperationalTimingReport from '../components/reports/OperationalTimingReport';
@@ -20,6 +21,7 @@ import DemandForecastReport from '../components/reports/DemandForecastReport';
 import MultiSelectDropdown from '../components/MultiSelectDropdown';
 import { getAllToolStays, getToolStays, StayRecord } from '../utils/toolStorage';
 import { resolveShipmentRequesterId } from '../utils/shipperUtils';
+import { getShipmentCompanyTotal, isShipmentFixedFreight } from '../utils/freightPricing';
 
 interface ReportsPageProps {
   shipments: Shipment[];
@@ -36,7 +38,7 @@ interface ReportsPageProps {
   profilePermissions?: ProfilePermissions;
 }
 
-type ActiveReport = 'comercial' | 'embarcadores' | 'clientes' | 'vendedores' | 'tempo-operacao' | 'filiais' | 'estadias' | 'previsao-demandas';
+type ActiveReport = 'comercial' | 'resultado-operacao' | 'embarcadores' | 'clientes' | 'vendedores' | 'tempo-operacao' | 'filiais' | 'estadias' | 'previsao-demandas';
 
 const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, cargos, users, currentUser, clients, branches, stays = [], companyLogo, products = [], vehicles = [], profilePermissions }) => {
   const [activeReport, setActiveReport] = useState<ActiveReport>('comercial');
@@ -314,9 +316,14 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
        if (!cargo) return;
 
        if (profitMarginStatuses.includes(s.status)) {
-           const grossRate = s.companyFreightRateSnapshot || cargo.companyFreightValuePerTon;
            const driverRate = s.driverFreightRateSnapshot || cargo.driverFreightValuePerTon;
            const commissionRate = cargo.salespersonCommissionPerTon || 0;
+           const tonnage = s.shipmentTonnage || 0;
+           const isFixed = isShipmentFixedFreight(s, cargo);
+           const companyVal = getShipmentCompanyTotal(s, cargo);
+           const driverVal = isFixed
+               ? (Number(s.driverFreightValue) || (driverRate * tonnage))
+               : (driverRate * tonnage);
            
            const demurrageRevenue = stays
                .filter(stay => stay.shipmentId === s.id)
@@ -326,8 +333,8 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
                .filter(stay => stay.shipmentId === s.id)
                .reduce((sum, stay) => sum + ((stay.approvedValue || 0) - (stay.driverPaidValue || 0)), 0);
                
-           const profit = ((grossRate - driverRate - commissionRate) * s.shipmentTonnage) + demurrageProfit;
-           const revenue = (grossRate * s.shipmentTonnage) + demurrageRevenue;
+           const profit = companyVal - driverVal - (commissionRate * tonnage) + demurrageProfit;
+           const revenue = companyVal + demurrageRevenue;
            
            grossBilled += revenue;
            profitMargin += profit;
@@ -369,6 +376,8 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
     switch(activeReport) {
       case 'comercial':
         return <SupervisorReport shipments={filteredShipments} cargos={scopedCargos} users={users} stays={stays} currentUser={currentUser} companyLogo={companyLogo} />;
+      case 'resultado-operacao':
+        return <OperationProfitReport shipments={filteredShipments} cargos={scopedCargos} clients={clients} users={users} stays={stays} />;
       case 'embarcadores':
         return <ShipperReport shipments={filteredShipments} cargos={scopedCargos} clients={clients} users={scopedUsers} currentUser={currentUser} companyLogo={companyLogo} products={products} vehicles={vehicles} stays={stays} branches={branches} />;
       case 'clientes':
@@ -405,6 +414,7 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
     }
     const items = [
       ...(canViewCommercialReport && hasFeature(currentUser, 'reports.supervision', profilePermissions) ? [{ id: 'comercial', label: 'Relatório Supervisão', icon: BriefcaseIcon }] : []),
+      ...(!isEmbarcador && canViewCommercialReport ? [{ id: 'resultado-operacao', label: 'Resultado da Operação', icon: Calculator }] : []),
       ...(hasFeature(currentUser, 'reports.shippers', profilePermissions) ? [{ id: 'embarcadores', label: 'Embarcadores', icon: ShipIcon }] : []),
       ...(!isEmbarcador ? [
         ...(hasFeature(currentUser, 'reports.clients', profilePermissions) ? [{ id: 'clientes', label: 'Clientes', icon: UsersIcon }] : []),
@@ -507,8 +517,8 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
         )}
       </div>
 
-      {/* GLOBAL KPIs SECTION (Visível nos relatórios gerais, para não duplicar no Relatório Supervisão) */}
-      {activeReport !== 'comercial' && (
+      {/* GLOBAL KPIs SECTION (Visível nos relatórios gerais, para não duplicar no Relatório Supervisão / Resultado da Operação) */}
+      {activeReport !== 'comercial' && activeReport !== 'resultado-operacao' && (
         <div className={`grid grid-cols-2 sm:grid-cols-3 ${isEmbarcador ? 'lg:grid-cols-3' : 'lg:grid-cols-4 xl:grid-cols-7'} gap-3 mb-5`}>
            <div className="p-3.5 glass-panel rounded-xl flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm">
                <div className="w-9 h-9 rounded-lg bg-blue-50/80 dark:bg-blue-900/40 flex flex-shrink-0 items-center justify-center text-blue-600 dark:text-blue-400 shadow-inner"><ShipIcon className="w-5 h-5" /></div>
