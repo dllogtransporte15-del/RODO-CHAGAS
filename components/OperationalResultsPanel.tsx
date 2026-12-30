@@ -5,6 +5,7 @@ import { isShipmentEffective } from './reports/ShipperReport';
 import { getShipmentCompanyTotal, isShipmentFixedFreight } from '../utils/freightPricing';
 import { getShipmentRequesterUser } from '../utils/shipperUtils';
 import type { StayRecord } from '../utils/toolStorage';
+import { calculateOperationProfit } from '../utils/operationProfit';
 import {
   Truck,
   TrendingUp,
@@ -214,60 +215,31 @@ const OperationalResultsPanel: React.FC<OperationalResultsPanelProps> = ({
 
   const cargoMap = useMemo(() => new Map(cargos.map(c => [c.id, c])), [cargos]);
   const clientMap = useMemo(() => new Map(clients.map(c => [c.id, c])), [clients]);
-  const staysByShipment = useMemo(() => {
-    const map = new Map<string, { revenue: number; paid: number }>();
-    for (const stay of stays) {
-      if (!stay.shipmentId) continue;
-      const cur = map.get(stay.shipmentId) || { revenue: 0, paid: 0 };
-      cur.revenue += stay.approvedValue || 0;
-      cur.paid += stay.driverPaidValue || 0;
-      map.set(stay.shipmentId, cur);
-    }
-    return map;
-  }, [stays]);
 
-  // Pre-compute effective shipments with revenue, cost, tonnage, and dateKey
+  // Pre-compute effective shipments using the single source of truth (Resultado da Operação)
   const effectiveEntries = useMemo(() => {
-    const list: {
-      s: Shipment;
-      revenue: number;
-      cost: number;
-      tonnage: number;
-      dateKey: string;
-      year: number;
-      month: number;
-    }[] = [];
-
-    for (const s of shipments) {
-      if (!isShipmentEffective(s)) continue;
-      const dateKey = getShipmentResultDateKey(s);
-      if (!dateKey) continue;
-      const cargo = cargoMap.get(s.cargoId);
-      const tonnage = Number(s.shipmentTonnage) || 0;
-      const isFixed = isShipmentFixedFreight(s, cargo);
-      const companyVal = getShipmentCompanyTotal(s, cargo);
-      const driverRate = Number(s.driverFreightRateSnapshot) || Number(cargo?.driverFreightValuePerTon) || 0;
-      const driverVal = isFixed
-        ? (Number(s.driverFreightValue) || (driverRate * tonnage))
-        : (driverRate * tonnage);
-      const commissionRate = Number(cargo?.salespersonCommissionPerTon) || 0;
-      const commissionVal = commissionRate * tonnage;
-      const stayTotals = staysByShipment.get(s.id) || { revenue: 0, paid: 0 };
-      const revenue = companyVal + stayTotals.revenue;
-      const cost = driverVal + commissionVal + stayTotals.paid;
-      const [yStr, mStr] = dateKey.split('-');
-      list.push({
-        s,
-        revenue,
-        cost,
-        tonnage,
-        dateKey,
-        year: Number(yStr),
-        month: Number(mStr) - 1,
+    const summary = calculateOperationProfit({
+      shipments,
+      cargos,
+      clients,
+      users,
+      stays,
+    });
+    return summary.byShipment
+      .filter(row => Boolean(row.dateKey))
+      .map(row => {
+        const [yStr, mStr] = row.dateKey.split('-');
+        return {
+          s: row.shipment,
+          revenue: row.totalReceitas,
+          cost: row.totalDespesas,
+          tonnage: row.tonnage,
+          dateKey: row.dateKey,
+          year: Number(yStr),
+          month: Number(mStr) - 1,
+        };
       });
-    }
-    return list;
-  }, [shipments, cargoMap, staysByShipment]);
+  }, [shipments, cargos, clients, users, stays]);
 
   // Available years
   const availableYears = useMemo(() => {

@@ -1,11 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import type { Shipment, Cargo, Client, User } from '../../types';
-import { ShipmentStatus, UserProfile } from '../../types';
 import type { StayRecord } from '../../utils/toolStorage';
-import { isShipmentEffective } from './ShipperReport';
-import { getShipmentCompanyTotal, isShipmentFixedFreight } from '../../utils/freightPricing';
-import { resolveShipmentRequesterId } from '../../utils/shipperUtils';
-import { isStayForShipment } from '../../utils';
+import {
+  calculateOperationProfit,
+  type OperationProfitStatementEntry,
+} from '../../utils/operationProfit';
 import {
   TrendingUp,
   TrendingDown,
@@ -31,20 +30,7 @@ interface OperationProfitReportProps {
   stays?: StayRecord[];
 }
 
-export interface StatementEntry {
-  id: string;
-  shipmentId?: string;
-  orderId: string;
-  date: string;
-  plate: string;
-  driver: string;
-  client: string;
-  route: string;
-  tonnage: number;
-  responsible?: string;
-  detail: string;
-  amount: number;
-}
+export type StatementEntry = OperationProfitStatementEntry;
 
 type StatementKey =
   | 'frete-empresa'
@@ -59,27 +45,8 @@ type StatementKey =
   | 'comissao-gestor-go'
   | 'receitas-total'
   | 'despesas-total'
+  | 'lucro-sem-comissoes'
   | 'lucro-liquido';
-
-const isMemberOfLeaderBranchTeam = (leader: User, member: User): boolean => {
-  if (!leader || !member || member.id === leader.id) return false;
-  if (member.leaderId === leader.id) return true;
-  if (leader.branchId) {
-    const excludedProfiles = [
-      UserProfile.Admin,
-      UserProfile.Diretor,
-      UserProfile.Cliente,
-      UserProfile.Motorista,
-      UserProfile.AgenciadorLider,
-    ];
-    if (excludedProfiles.includes(member.profile)) return false;
-    if (member.branchId === leader.branchId) return true;
-    if (member.shipperCommissionScope === 'branch' && member.shipperCommissionBranchId === leader.branchId) {
-      return true;
-    }
-  }
-  return false;
-};
 
 function formatCurrency(val: number): string {
   return (val || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -117,440 +84,10 @@ const OperationProfitReport: React.FC<OperationProfitReportProps> = ({
   } | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
 
-  const analysis = useMemo(() => {
-    const cargoMap = new Map(cargos.map(c => [c.id, c]));
-    const clientMap = new Map(clients.map(c => [c.id, c]));
-    const usersMap = new Map(users.map(u => [u.id, u]));
-
-    // Mapeamento de equipes por Gestor GO (Agenciador Líder)
-    const leaderTeamMap = new Map<string, Set<string>>();
-    users
-      .filter(u => u.profile === UserProfile.AgenciadorLider)
-      .forEach(leader => {
-        const members = new Set<string>();
-        users
-          .filter(u => isMemberOfLeaderBranchTeam(leader, u))
-          .forEach(m => members.add(m.id));
-        leaderTeamMap.set(leader.id, members);
-      });
-
-    const getCargoResponsible = (cargo: Cargo): User | null => {
-      if (cargo.createdById && usersMap.has(cargo.createdById)) {
-        return usersMap.get(cargo.createdById)!;
-      }
-      if (cargo.history && cargo.history.length > 0 && cargo.history[0]?.userId) {
-        return usersMap.get(cargo.history[0].userId) || null;
-      }
-      return null;
-    };
-
-    const effectiveShipments = shipments.filter(s => isShipmentEffective(s));
-
-    const freteEmpresaEntries: StatementEntry[] = [];
-    const freteMotoristaEntries: StatementEntry[] = [];
-    const estadiaEmpresaEntries: StatementEntry[] = [];
-    const estadiaMotoristaEntries: StatementEntry[] = [];
-    const icmsEntries: StatementEntry[] = [];
-    const comissaoVendedorEntries: StatementEntry[] = [];
-    const comissaoEmbarcadorEntries: StatementEntry[] = [];
-    const comissaoSupervisorEntries: StatementEntry[] = [];
-    const comissaoGestorGoEntries: StatementEntry[] = [];
-    const lucroLiquidoEntries: StatementEntry[] = [];
-
-    let totalFreteEmpresa = 0;
-    let totalFreteMotorista = 0;
-    let totalEstadiaEmpresa = 0;
-    let totalEstadiaMotorista = 0;
-    let totalIcms = 0;
-    let totalComissaoVendedor = 0;
-    let totalComissaoEmbarcador = 0;
-    let totalComissaoSupervisor = 0;
-    let totalComissaoGestorGo = 0;
-
-    const countedStayIds = new Set<string>();
-
-    for (const s of effectiveShipments) {
-      const cargo = cargoMap.get(s.cargoId);
-      if (!cargo) continue;
-
-      const client = clientMap.get(cargo.clientId);
-      const clientName = client?.nomeFantasia || client?.razaoSocial || 'Cliente N/A';
-      const route = `${cargo.origin || '—'} → ${cargo.destination || '—'}`;
-      const orderId = s.orderId || s.id;
-      const plate = s.horsePlate || '—';
-      const driver = s.driverName || '—';
-      const tonnage = Number(s.shipmentTonnage) || 0;
-      const effEntry = s.statusHistory?.find(h => h.status === ShipmentStatus.AguardandoNota);
-      const effDate = effEntry?.timestamp?.slice(0, 10) || s.createdAt?.slice(0, 10) || s.scheduledDate || '';
-
-      // 1. Frete Empresa (Receita)
-      const isFixed = isShipmentFixedFreight(s, cargo);
-      const companyVal = getShipmentCompanyTotal(s, cargo);
-      totalFreteEmpresa += companyVal;
-      freteEmpresaEntries.push({
-        id: `fe-${s.id}`,
-        shipmentId: s.id,
-        orderId,
-        date: effDate,
-        plate,
-        driver,
-        client: clientName,
-        route,
-        tonnage,
-        detail: isFixed
-          ? 'Frete Fechado'
-          : `${tonnage.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} t × ${formatCurrency(Number(s.companyFreightRateSnapshot) || Number(cargo.companyFreightValuePerTon) || 0)}`,
-        amount: companyVal,
-      });
-
-      // 2. Frete Motorista (Despesa)
-      const driverRate = Number(s.driverFreightRateSnapshot) || Number(cargo.driverFreightValuePerTon) || 0;
-      const driverVal = isFixed
-        ? (Number(s.driverFreightValue) || (driverRate * tonnage))
-        : (driverRate * tonnage);
-      totalFreteMotorista += driverVal;
-      freteMotoristaEntries.push({
-        id: `fm-${s.id}`,
-        shipmentId: s.id,
-        orderId,
-        date: effDate,
-        plate,
-        driver,
-        client: clientName,
-        route,
-        tonnage,
-        detail: isFixed
-          ? 'Frete Fechado Motorista'
-          : `${tonnage.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} t × ${formatCurrency(driverRate)}`,
-        amount: driverVal,
-      });
-
-      // 3 & 4. Estadias (Empresa = Receita / Motorista = Despesa)
-      let shipDemurrageRev = 0;
-      let shipDemurragePaid = 0;
-      const matchedStays = stays.filter(st => isStayForShipment(st, s));
-      for (const st of matchedStays) {
-        const stayKey = st.id || `${s.id}_${st.date}_${st.approvedValue}_${st.driverPaidValue}`;
-        if (countedStayIds.has(stayKey)) continue;
-        countedStayIds.add(stayKey);
-
-        const rev = Number(st.approvedValue ?? (st as any).approved_value) || 0;
-        const paid = Number(st.driverPaidValue ?? (st as any).driver_paid_value) || 0;
-        shipDemurrageRev += rev;
-        shipDemurragePaid += paid;
-
-        if (rev > 0) {
-          totalEstadiaEmpresa += rev;
-          estadiaEmpresaEntries.push({
-            id: `ee-${stayKey}`,
-            shipmentId: s.id,
-            orderId,
-            date: st.date?.slice(0, 10) || effDate,
-            plate,
-            driver,
-            client: clientName,
-            route,
-            tonnage,
-            detail: `Estadia aprovada${(st as any).invoice ? ` • NF ${(st as any).invoice}` : ''}`,
-            amount: rev,
-          });
-        }
-
-        if (paid > 0) {
-          totalEstadiaMotorista += paid;
-          estadiaMotoristaEntries.push({
-            id: `em-${stayKey}`,
-            shipmentId: s.id,
-            orderId,
-            date: st.date?.slice(0, 10) || effDate,
-            plate,
-            driver,
-            client: clientName,
-            route,
-            tonnage,
-            detail: `Estadia paga ao motorista${(st as any).invoice ? ` • NF ${(st as any).invoice}` : ''}`,
-            amount: paid,
-          });
-        }
-      }
-
-      // 5. ICMS (Despesa)
-      const icmsPct = Number(cargo.icmsPercentage) || 0;
-      const icmsVal =
-        s.icmsValue !== undefined && s.icmsValue !== null
-          ? Number(s.icmsValue) || 0
-          : icmsPct > 0
-          ? companyVal * (icmsPct / 100)
-          : 0;
-      if (icmsVal > 0) {
-        totalIcms += icmsVal;
-        icmsEntries.push({
-          id: `icms-${s.id}`,
-          shipmentId: s.id,
-          orderId,
-          date: effDate,
-          plate,
-          driver,
-          client: clientName,
-          route,
-          tonnage,
-          detail:
-            s.icmsValue !== undefined && s.icmsValue !== null
-              ? 'ICMS informado no embarque'
-              : `${icmsPct.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}% sobre Frete Empresa`,
-          amount: icmsVal,
-        });
-      }
-
-      // 6. Comissão Vendedor (Despesa)
-      const sellerRate = Number(cargo.salespersonCommissionPerTon) || 0;
-      const sellerComm = sellerRate * tonnage;
-      if (sellerComm > 0) {
-        totalComissaoVendedor += sellerComm;
-        comissaoVendedorEntries.push({
-          id: `cv-${s.id}`,
-          shipmentId: s.id,
-          orderId,
-          date: effDate,
-          plate,
-          driver,
-          client: clientName,
-          route,
-          tonnage,
-          responsible: cargo.salespersonName || 'Vendedor',
-          detail: `${tonnage.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} t × ${formatCurrency(sellerRate)}/t`,
-          amount: sellerComm,
-        });
-      }
-
-      // Base de Lucro Líquido (mesma regra do SupervisorReport para cálculo de comissões)
-      const baseNetProfit = companyVal - driverVal - sellerComm + (shipDemurrageRev - shipDemurragePaid);
-
-      // 7a. Comissão Embarcador
-      const operatorId = resolveShipmentRequesterId(s, users);
-      const operatorUser = operatorId ? usersMap.get(operatorId) : undefined;
-      let shipEmbarcadorComm = 0;
-      if (operatorUser && operatorUser.profile !== UserProfile.AgenciadorLider) {
-        const isPctModel =
-          operatorUser.shipperCommissionType === 'net_profit_pct' &&
-          (operatorUser.shipperCommissionPercentage ?? 0) > 0;
-        const shipperPct = Number(operatorUser.shipperCommissionPercentage ?? 0);
-        const ratePerTon = operatorUser.shipperCommissionPerTon ?? 0;
-
-        if (isPctModel) {
-          shipEmbarcadorComm = baseNetProfit > 0 ? baseNetProfit * (shipperPct / 100) : 0;
-        } else if (ratePerTon > 0) {
-          shipEmbarcadorComm = tonnage * ratePerTon;
-        }
-
-        if (shipEmbarcadorComm > 0) {
-          totalComissaoEmbarcador += shipEmbarcadorComm;
-          comissaoEmbarcadorEntries.push({
-            id: `ce-${s.id}`,
-            shipmentId: s.id,
-            orderId,
-            date: effDate,
-            plate,
-            driver,
-            client: clientName,
-            route,
-            tonnage,
-            responsible: operatorUser.name,
-            detail: isPctModel
-              ? `${shipperPct}% s/ Lucro (${formatCurrency(baseNetProfit)})`
-              : `${tonnage.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} t × ${formatCurrency(ratePerTon)}/t`,
-            amount: shipEmbarcadorComm,
-          });
-        }
-      }
-
-      // 7b. Comissão Supervisor (3,0% s/ Lucro Líquido - apenas UserProfile.Supervisor)
-      let shipSupervisorComm = 0;
-      const resolvedSupId = cargo.supervisorId || cargo.history?.[0]?.userId || cargo.createdById;
-      const supUser = resolvedSupId ? usersMap.get(resolvedSupId) : undefined;
-      if (supUser && supUser.profile === UserProfile.Supervisor && baseNetProfit > 0) {
-        const rate = 3.0;
-        shipSupervisorComm = baseNetProfit * (rate / 100);
-        totalComissaoSupervisor += shipSupervisorComm;
-        comissaoSupervisorEntries.push({
-          id: `cs-${s.id}`,
-          shipmentId: s.id,
-          orderId,
-          date: effDate,
-          plate,
-          driver,
-          client: clientName,
-          route,
-          tonnage,
-          responsible: supUser.name,
-          detail: `Supervisor • ${rate.toFixed(1).replace('.', ',')}% s/ Lucro (${formatCurrency(baseNetProfit)})`,
-          amount: shipSupervisorComm,
-        });
-      }
-
-      // 7c. Comissão Gestor GO (mesma regra híbrida do SupervisorReport)
-      let shipGestorComm = 0;
-      const responsible = getCargoResponsible(cargo);
-      const isResponsibleGestorGO = responsible?.profile === UserProfile.AgenciadorLider;
-
-      const applyLeaderTeamCommission = (leader: User, isOwnCargo: boolean) => {
-        const teamSet = leaderTeamMap.get(leader.id) || new Set<string>();
-        const isLeaderOperator =
-          operatorId === leader.id ||
-          (!operatorId && (s.embarcadorId === leader.id || s.createdById === leader.id));
-        const isTeamOperator =
-          !isLeaderOperator &&
-          (teamSet.has(operatorId) ||
-            (s.embarcadorId ? teamSet.has(s.embarcadorId) : false) ||
-            (s.createdById ? teamSet.has(s.createdById) : false));
-
-        const teamRate = leader.leaderProfitCommissionRate !== undefined ? Number(leader.leaderProfitCommissionRate) : 25;
-        const externalRate = leader.leaderRevenueCommissionRate !== undefined ? Number(leader.leaderRevenueCommissionRate) : 1.5;
-
-        if (isLeaderOperator || isTeamOperator) {
-          const resolvedMemberId = teamSet.has(operatorId)
-            ? operatorId
-            : s.embarcadorId && teamSet.has(s.embarcadorId)
-            ? s.embarcadorId
-            : s.createdById && teamSet.has(s.createdById)
-            ? s.createdById
-            : operatorId;
-          const memberUser = usersMap.get(resolvedMemberId) || operatorUser;
-          const operatorShipperPct =
-            isTeamOperator &&
-            memberUser?.shipperCommissionType === 'net_profit_pct' &&
-            (memberUser.shipperCommissionPercentage ?? 0) > 0
-              ? Number(memberUser.shipperCommissionPercentage)
-              : 0;
-          const rate = Math.max(0, teamRate - operatorShipperPct);
-          const commVal = baseNetProfit > 0 ? baseNetProfit * (rate / 100) : 0;
-          if (commVal > 0) {
-            shipGestorComm += commVal;
-            totalComissaoGestorGo += commVal;
-            comissaoGestorGoEntries.push({
-              id: `cg-${leader.id}-${s.id}`,
-              shipmentId: s.id,
-              orderId,
-              date: effDate,
-              plate,
-              driver,
-              client: clientName,
-              route,
-              tonnage,
-              responsible: leader.name,
-              detail: isLeaderOperator
-                ? `Próprio • ${rate}% s/ Lucro`
-                : operatorShipperPct > 0
-                ? `Equipe (${rate}% = ${teamRate}% - ${operatorShipperPct}% Emb.)`
-                : `Equipe • ${rate}% s/ Lucro`,
-              amount: commVal,
-            });
-          }
-        } else if (isOwnCargo) {
-          const commVal = baseNetProfit > 0 ? baseNetProfit * (externalRate / 100) : 0;
-          if (commVal > 0) {
-            shipGestorComm += commVal;
-            totalComissaoGestorGo += commVal;
-            comissaoGestorGoEntries.push({
-              id: `cg-ext-${leader.id}-${s.id}`,
-              shipmentId: s.id,
-              orderId,
-              date: effDate,
-              plate,
-              driver,
-              client: clientName,
-              route,
-              tonnage,
-              responsible: leader.name,
-              detail: `Comercial Externo • ${externalRate}% s/ Lucro`,
-              amount: commVal,
-            });
-          }
-        }
-      };
-
-      if (isResponsibleGestorGO && responsible) {
-        applyLeaderTeamCommission(responsible, true);
-      }
-
-      users
-        .filter(u => u.profile === UserProfile.AgenciadorLider && u.id !== responsible?.id)
-        .forEach(leader => {
-          applyLeaderTeamCommission(leader, false);
-        });
-
-      const shipReceitas = companyVal + shipDemurrageRev;
-      const shipDespesas =
-        driverVal + shipDemurragePaid + icmsVal + sellerComm + shipEmbarcadorComm + shipSupervisorComm + shipGestorComm;
-      const shipLucro = shipReceitas - shipDespesas;
-
-      lucroLiquidoEntries.push({
-        id: `ll-${s.id}`,
-        shipmentId: s.id,
-        orderId,
-        date: effDate,
-        plate,
-        driver,
-        client: clientName,
-        route,
-        tonnage,
-        detail: `Rec: ${formatCurrency(shipReceitas)} | Desp: ${formatCurrency(shipDespesas)}`,
-        amount: shipLucro,
-      });
-    }
-
-    const totalComissaoEquipe = totalComissaoEmbarcador + totalComissaoSupervisor + totalComissaoGestorGo;
-    const totalReceitas = totalFreteEmpresa + totalEstadiaEmpresa;
-    const totalDespesas =
-      totalFreteMotorista + totalEstadiaMotorista + totalIcms + totalComissaoVendedor + totalComissaoEquipe;
-    const lucroLiquido = totalReceitas - totalDespesas;
-    const margemLiquidaPct = totalReceitas > 0 ? (lucroLiquido / totalReceitas) * 100 : 0;
-
-    return {
-      shipmentCount: effectiveShipments.length,
-      totalFreteEmpresa,
-      totalFreteMotorista,
-      totalEstadiaEmpresa,
-      totalEstadiaMotorista,
-      totalIcms,
-      totalComissaoVendedor,
-      totalComissaoEmbarcador,
-      totalComissaoSupervisor,
-      totalComissaoGestorGo,
-      totalComissaoEquipe,
-      totalReceitas,
-      totalDespesas,
-      lucroLiquido,
-      margemLiquidaPct,
-      entries: {
-        freteEmpresaEntries,
-        freteMotoristaEntries,
-        estadiaEmpresaEntries,
-        estadiaMotoristaEntries,
-        icmsEntries,
-        comissaoVendedorEntries,
-        comissaoEmbarcadorEntries,
-        comissaoSupervisorEntries,
-        comissaoGestorGoEntries,
-        comissaoEquipeTotalEntries: [
-          ...comissaoEmbarcadorEntries,
-          ...comissaoSupervisorEntries,
-          ...comissaoGestorGoEntries,
-        ],
-        receitasTotalEntries: [...freteEmpresaEntries, ...estadiaEmpresaEntries],
-        despesasTotalEntries: [
-          ...freteMotoristaEntries,
-          ...estadiaMotoristaEntries,
-          ...icmsEntries,
-          ...comissaoVendedorEntries,
-          ...comissaoEmbarcadorEntries,
-          ...comissaoSupervisorEntries,
-          ...comissaoGestorGoEntries,
-        ],
-        lucroLiquidoEntries,
-      },
-    };
-  }, [shipments, cargos, clients, users, stays]);
+  const analysis = useMemo(
+    () => calculateOperationProfit({ shipments, cargos, clients, users, stays }),
+    [shipments, cargos, clients, users, stays]
+  );
 
   const openStatement = (
     key: StatementKey,
@@ -735,8 +272,8 @@ const OperationProfitReport: React.FC<OperationProfitReportProps> = ({
         </div>
       </div>
 
-      {/* Cards Principais: Receitas | Despesas | Lucro Líquido */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      {/* Cards Principais: Receitas | Despesas | Lucro s/ Comissões | Lucro Líquido */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="p-4 rounded-2xl bg-gradient-to-br from-emerald-500/15 via-emerald-500/5 to-transparent border border-emerald-500/30 shadow-xs flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
@@ -794,6 +331,46 @@ const OperationProfitReport: React.FC<OperationProfitReportProps> = ({
             className="inline-flex items-center justify-center gap-1.5 w-full py-1.5 px-3 rounded-xl text-xs font-bold bg-rose-600/15 hover:bg-rose-600/25 text-rose-700 dark:text-rose-300 transition-colors cursor-pointer"
           >
             <Eye className="w-3.5 h-3.5" /> Ver Extrato ({analysis.entries.despesasTotalEntries.length})
+          </button>
+        </div>
+
+        <div
+          className={`p-4 rounded-2xl bg-gradient-to-br border shadow-xs flex flex-col justify-between gap-3 ${
+            analysis.lucroSemComissoes >= 0
+              ? 'from-teal-500/15 via-cyan-500/5 to-transparent border-teal-500/35'
+              : 'from-red-500/20 via-red-500/5 to-transparent border-red-500/40'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-black uppercase tracking-wider text-teal-700 dark:text-teal-300 flex items-center gap-1.5">
+              <DollarSign className="w-4 h-4 shrink-0" /> Lucro Líquido (s/ Comissões)
+            </span>
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-700 dark:text-teal-300 whitespace-nowrap">
+              Margem {analysis.margemSemComissoesPct.toFixed(2).replace('.', ',')}%
+            </span>
+          </div>
+          <p
+            className={`text-2xl font-black ${
+              analysis.lucroSemComissoes >= 0 ? 'text-teal-600 dark:text-teal-400' : 'text-red-600 dark:text-red-400'
+            }`}
+          >
+            {formatCurrency(analysis.lucroSemComissoes)}
+          </p>
+          <button
+            type="button"
+            onClick={() =>
+              openStatement(
+                'lucro-sem-comissoes',
+                'Extrato — Lucro Líquido sem Comissões',
+                'Receitas - (Frete Motorista + Estadia Motorista + ICMS)',
+                'resultado',
+                analysis.entries.lucroSemComissoesEntries,
+                analysis.lucroSemComissoes
+              )
+            }
+            className="inline-flex items-center justify-center gap-1.5 w-full py-1.5 px-3 rounded-xl text-xs font-bold bg-teal-600/15 hover:bg-teal-600/25 text-teal-700 dark:text-teal-300 transition-colors cursor-pointer"
+          >
+            <Eye className="w-3.5 h-3.5" /> Ver Extrato ({analysis.entries.lucroSemComissoesEntries.length})
           </button>
         </div>
 

@@ -4,6 +4,7 @@ import type { StayRecord } from './toolStorage';
 import { isStayForShipment } from '../utils';
 import { getShipmentPixAdvanceAndBalance, isShipment100PercentAdvance } from './freightCalculation';
 import { getShipmentCompanyTotal, isShipmentFixedFreight } from './freightPricing';
+import { calculateOperationProfit } from './operationProfit';
 
 export interface FirstLevelFinancialResult {
   totalGrossRevenue: number;     // Faturamento Bruto (Frete Empresa)
@@ -61,86 +62,32 @@ export interface ShipmentControlItem {
 /**
  * Calcula o 1º Resultado Financeiro a partir dos embarques reais do sistema
  */
-export function calculateFirstResult(shipments: Shipment[], cargos: Cargo[], stays?: StayRecord[]): FirstLevelFinancialResult {
-  const cargoMap = new Map(cargos.map(c => [c.id, c]));
+export function calculateFirstResult(
+  shipments: Shipment[],
+  cargos: Cargo[],
+  stays?: StayRecord[],
+  users?: User[]
+): FirstLevelFinancialResult {
+  const profit = calculateOperationProfit({
+    shipments,
+    cargos,
+    stays: stays || [],
+    users: users || [],
+  });
 
-  const validShipments = shipments.filter(s => isShipmentEffective(s));
-
-  let totalGrossRevenue = 0;
-  let totalTaxes = 0;
-  let totalDriverCosts = 0;
-  let totalSalespersonCommission = 0;
+  // Mantém totalTollCosts apenas como métrica informativa do contrato existente
   let totalTollCosts = 0;
-  let totalTonnage = 0;
-
-  for (const s of validShipments) {
-    const cargo = cargoMap.get(s.cargoId);
-    const ton = s.shipmentTonnage || 0;
-    totalTonnage += ton;
-
-    // Frete Empresa (real, sem margem fictícia)
-    const companyTotal = getShipmentCompanyFreightTotal(s, cargo);
-
-    // Estadias / CT-e Complementar vinculados
-    const sStays = stays ? stays.filter(st => isStayForShipment(st, s)) : [];
-    const demurrageRevenue = sStays.reduce((sum: number, st: any) => sum + (Number(st.approvedValue ?? st.approved_value) || 0), 0);
-    const demurrageDriverPaid = sStays.reduce((sum: number, st: any) => sum + (Number(st.driverPaidValue ?? st.driver_paid_value) || 0), 0);
-
-    totalGrossRevenue += companyTotal + demurrageRevenue;
-
-    // Impostos
-    const icms = s.icmsValue ?? (cargo?.icmsPercentage ? (companyTotal * cargo.icmsPercentage / 100) : 0);
-    totalTaxes += icms;
-
-    // Comissão de vendedor (mesma regra do Relatório)
-    const commissionRate = Number(cargo?.salespersonCommissionPerTon) || 0;
-    totalSalespersonCommission += commissionRate * ton;
-
-    // Frete Motorista (respeita Frete Fechado e fallback taxa x tonelagem)
-    const isFixed = isShipmentFixedFreight(s, cargo);
-    const driverRate = Number(s.driverFreightRateSnapshot) || Number(cargo?.driverFreightValuePerTon) || 0;
-    const baseDriverFreight = isFixed
-      ? (Number(s.driverFreightValue) || (driverRate * ton))
-      : (driverRate * ton);
-
-    // Acréscimos Avulsos (Diárias, Estadia, Bônus)
-    const rawExtra = Array.isArray(s.driverExtraPayments) ? s.driverExtraPayments : [];
-    let stayExtra = 0;
-    let otherExtra = 0;
-    if (rawExtra.length > 0) {
-      for (const p of rawExtra) {
-        const amt = Number(p.amount) || 0;
-        if (/di[aá]ria|estadia/i.test(p.reason || '')) {
-          stayExtra += amt;
-        } else {
-          otherExtra += amt;
-        }
-      }
-    } else {
-      const tot = Number(s.driverExtraPaymentsTotal || 0) || Number(s.realProfitData?.driverSurcharge || 0) || 0;
-      if (demurrageDriverPaid > 0 && Math.abs(tot - demurrageDriverPaid) < 1.0) {
-        stayExtra = tot;
-      } else {
-        otherExtra = tot;
-      }
-    }
-
-    const stayAlreadyCounted = demurrageDriverPaid > 0
-      ? Math.min(demurrageDriverPaid, stayExtra)
-      : (demurrageRevenue > 0 ? Math.min(demurrageRevenue, stayExtra) : 0);
-    const effectiveStayExtra = Math.max(0, stayExtra - stayAlreadyCounted);
-    const effectiveDriverExtra = otherExtra + effectiveStayExtra;
-
-    totalDriverCosts += baseDriverFreight + demurrageDriverPaid + effectiveDriverExtra;
-
-    // Pedágio com limite de sanidade
-    const rawToll = Number(s.tollValue);
+  for (const row of profit.byShipment) {
+    const rawToll = Number(row.shipment.tollValue);
     const safeToll = (!isNaN(rawToll) && rawToll >= 0 && rawToll <= 25000) ? rawToll : 0;
     totalTollCosts += safeToll;
   }
 
+  const totalGrossRevenue = profit.totalReceitas;
+  const totalTaxes = profit.totalIcms;
   const netRevenue = Math.max(0, totalGrossRevenue - totalTaxes);
-  const contributionMargin = netRevenue - (totalDriverCosts + totalTollCosts + totalSalespersonCommission);
+  const totalDriverCosts = profit.totalFreteMotorista + profit.totalEstadiaMotorista;
+  const contributionMargin = profit.lucroLiquido;
   const contributionMarginPercent = totalGrossRevenue > 0 ? (contributionMargin / totalGrossRevenue) * 100 : 0;
 
   return {
@@ -151,8 +98,8 @@ export function calculateFirstResult(shipments: Shipment[], cargos: Cargo[], sta
     totalTollCosts,
     contributionMargin,
     contributionMarginPercent,
-    totalTonnage,
-    shipmentCount: validShipments.length,
+    totalTonnage: profit.totalTonnage,
+    shipmentCount: profit.shipmentCount,
   };
 }
 

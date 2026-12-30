@@ -21,7 +21,10 @@ import DemandForecastReport from '../components/reports/DemandForecastReport';
 import MultiSelectDropdown from '../components/MultiSelectDropdown';
 import { getAllToolStays, getToolStays, StayRecord } from '../utils/toolStorage';
 import { resolveShipmentRequesterId } from '../utils/shipperUtils';
+import { PeriodFilterBar } from '../components/common/PeriodFilterBar';
+import { getStandardPeriodRange, StandardPeriodFilter, toLocalYmd } from '../utils';
 import { getShipmentCompanyTotal, isShipmentFixedFreight } from '../utils/freightPricing';
+import { calculateOperationProfit } from '../utils/operationProfit';
 
 interface ReportsPageProps {
   shipments: Shipment[];
@@ -44,15 +47,23 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
   const [activeReport, setActiveReport] = useState<ActiveReport>('comercial');
   const [loadingStays, setLoadingStays] = useState(false);
   
-  // Date range defaults to current month
-  const [startDate, setStartDate] = useState(() => {
+  // Date range defaults to current month (standardized PeriodFilterBar)
+  const [periodFilter, setPeriodFilter] = useState<StandardPeriodFilter>('mes');
+  const [customStartDate, setCustomStartDate] = useState(() => {
     const d = new Date();
-    return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().split('T')[0];
+    return toLocalYmd(new Date(d.getFullYear(), d.getMonth(), 1));
   });
-  const [endDate, setEndDate] = useState(() => {
+  const [customEndDate, setCustomEndDate] = useState(() => {
     const d = new Date();
-    return new Date(d.getFullYear(), d.getMonth() + 1, 0).toISOString().split('T')[0];
+    return toLocalYmd(new Date(d.getFullYear(), d.getMonth() + 1, 0));
   });
+
+  const dateRange = useMemo(
+    () => getStandardPeriodRange(periodFilter, customStartDate, customEndDate),
+    [periodFilter, customStartDate, customEndDate]
+  );
+  const startDate = dateRange.startDate;
+  const endDate = dateRange.endDate;
   
   const [filterStatus, setFilterStatus] = useState<string[]>([]);
   const [filterOperator, setFilterOperator] = useState<string[]>([]);
@@ -190,7 +201,7 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
        const effDate = getEffectiveDate(s);
        if (!effDate) return false; // Not effective yet
 
-       if (effDate < startDate || effDate > endDate) return false;
+       if ((startDate && effDate < startDate) || (endDate && effDate > endDate)) return false;
 
        if (filterStatus.length > 0 && !filterStatus.includes(s.status)) return false;
 
@@ -237,7 +248,9 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
   const filteredStays = useMemo(() => {
     return stays.filter(s => {
       const stayDate = s.date.substring(0, 10);
-      return stayDate >= startDate && stayDate <= endDate;
+      if (startDate && stayDate < startDate) return false;
+      if (endDate && stayDate > endDate) return false;
+      return true;
     });
   }, [stays, startDate, endDate]);
 
@@ -255,7 +268,7 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
     scopedShipments.forEach(s => {
       // Total Programado: Based on requested statuses and date range
       const isProgrammedStatus = programmedStatuses.includes(s.status);
-      if (isProgrammedStatus && s.scheduledDate >= startDate && s.scheduledDate <= endDate) {
+      if (isProgrammedStatus && (!startDate || s.scheduledDate >= startDate) && (!endDate || s.scheduledDate <= endDate)) {
         totalProgramado += s.shipmentTonnage || 0;
       }
 
@@ -275,7 +288,7 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
         effDateStr = s.createdAt.substring(0, 10);
       }
 
-      if (effDateStr && effDateStr >= startDate && effDateStr <= endDate) {
+      if (effDateStr && (!startDate || effDateStr >= startDate) && (!endDate || effDateStr <= endDate)) {
         totalEfetivado += s.shipmentTonnage || 0;
       }
     });
@@ -346,6 +359,16 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
        }
     });
 
+    const effectiveSummary = calculateOperationProfit({
+      shipments: filteredShipments,
+      cargos,
+      clients,
+      users,
+      stays,
+    });
+    totalProfitMargin = effectiveSummary.lucroLiquido;
+    effectiveGrossBilled = effectiveSummary.totalReceitas;
+
     const percentageMargin = grossBilled > 0 ? (profitMargin / grossBilled) * 100 : 0;
     const effectivePercentageMargin = effectiveGrossBilled > 0 ? (totalProfitMargin / effectiveGrossBilled) * 100 : 0;
 
@@ -357,7 +380,7 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
         effectivePercentageMargin,
         count: filteredShipments.length 
     };
-  }, [filteredShipments, cargoMap, stays]);
+  }, [filteredShipments, cargos, cargoMap, clients, users, stays]);
 
   const canViewCommercialReport = useMemo(() => {
     if (!currentUser) return false;
@@ -475,24 +498,31 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
         </nav>
       </div>
       
-      {/* GLOBAL FILTERS SECTION (COMPACTO E MODERNO) */}
+      {/* GLOBAL FILTERS SECTION (PADRONIZADO COM PeriodFilterBar) */}
       <div className="glass-panel rounded-2xl mb-4">
-        <div className="flex flex-col sm:flex-row items-center justify-between p-3.5 gap-3">
-          <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
-            <div className="flex items-center gap-1.5 bg-white/50 dark:bg-gray-900/50 backdrop-blur-md px-3 py-1.5 rounded-xl border border-gray-200/50 dark:border-gray-700/50 shadow-inner">
-              <Calendar className="w-4 h-4 text-gray-500" />
-              <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="bg-transparent border-none text-xs focus:ring-0 outline-none font-medium text-gray-700 dark:text-gray-200 cursor-pointer" title="Data Inicial" />
-              <span className="text-gray-400 text-xs font-medium">até</span>
-              <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className="bg-transparent border-none text-xs focus:ring-0 outline-none font-medium text-gray-700 dark:text-gray-200 cursor-pointer" title="Data Final" />
-            </div>
-            <button 
+        <div className="p-3.5">
+          <PeriodFilterBar
+            variant="compact"
+            includeAll
+            value={periodFilter}
+            onChange={setPeriodFilter}
+            customStartDate={customStartDate}
+            customEndDate={customEndDate}
+            onCustomStartChange={setCustomStartDate}
+            onCustomEndChange={setCustomEndDate}
+            startDate={startDate}
+            endDate={endDate}
+            extraRight={
+              <button
+                type="button"
                 onClick={() => setShowFilters(!showFilters)}
-                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl transition-all duration-200 font-medium text-xs cursor-pointer ${showFilters || activeFiltersCount > 0 ? 'bg-primary text-white shadow-sm' : 'bg-white/80 dark:bg-gray-800/80 text-gray-700 dark:text-gray-300 border border-gray-200/50 dark:border-gray-700/50 hover:bg-gray-50 dark:hover:bg-gray-700'}`}
-            >
+                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full transition-all duration-200 font-bold text-xs cursor-pointer ${showFilters || activeFiltersCount > 0 ? 'bg-primary text-white shadow-sm' : 'bg-white/80 dark:bg-gray-800/80 text-gray-700 dark:text-gray-300 border border-gray-200/50 dark:border-gray-700/50 hover:bg-gray-50 dark:hover:bg-gray-700'}`}
+              >
                 <Filter className="w-3.5 h-3.5" />
                 <span>Filtros Avançados {activeFiltersCount > 0 && <span className="ml-1 bg-white/20 px-1.5 py-0.2 rounded-full text-[10px]">{activeFiltersCount}</span>}</span>
-            </button>
-          </div>
+              </button>
+            }
+          />
         </div>
 
         {showFilters && (

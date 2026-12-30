@@ -766,8 +766,8 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
         contributionMargin: 0, contributionMarginPercent: 0, totalTonnage: 0, shipmentCount: 0,
       };
     }
-    return calculateFirstResult(effectiveShipments, effectiveCargos, effectiveStays);
-  }, [needsDreCalc, effectiveShipments, effectiveCargos, effectiveStays]);
+    return calculateFirstResult(effectiveShipments, effectiveCargos, effectiveStays, effectiveUsers);
+  }, [needsDreCalc, effectiveShipments, effectiveCargos, effectiveStays, effectiveUsers]);
 
   const secondLevelResult = useMemo(() => {
     if (activeTab !== 'result-2' && activeTab !== 'result-3') {

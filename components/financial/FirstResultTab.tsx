@@ -42,6 +42,7 @@ import { generateExecutiveResultSectionsPdf } from '../../utils/financialBreakdo
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
 import { calculateTacTaxDeductions, getShipmentPixAdvanceAndBalance, isDriverFreightPlusToll } from '../../utils/freightCalculation';
 import { resolveTranscunhaBranch, resolveShipmentIcmsGuiaAntecipada } from '../../utils/billingBranch';
+import { calculateOperationProfit } from '../../utils/operationProfit';
 import { 
   getShipmentEffectiveDate, 
   parseDateToYmd, 
@@ -1011,9 +1012,16 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
       ? unitVehicleCommissionRate
       : (countVehicles > 0 ? totalComissoes / countVehicles : 0);
 
-    // Margem Bruta
-    const margemBrutaValor = somaFaturamento - totalDriverFreights - pedagioTotal;
-    const rawMargemBrutaPercent = somaFaturamento > 0 ? (margemBrutaValor / somaFaturamento) * 100 : 0;
+    // Margem Bruta conectada à fonte única da verdade (Resultado da Operação)
+    const operationProfit = calculateOperationProfit({
+      shipments: filteredShipments,
+      cargos,
+      clients,
+      users,
+      stays,
+    });
+    const margemBrutaValor = operationProfit.lucroSemComissoes;
+    const rawMargemBrutaPercent = operationProfit.margemSemComissoesPct;
     const margemBrutaPercent = Math.max(-100, Math.min(100, rawMargemBrutaPercent));
 
     // Acumulado Geral (todos os meses, independente do filtro de período) para Crédito PIS/COFINS e Prejuízos
@@ -1091,7 +1099,9 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
       },
       margemBruta: {
         percent: margemBrutaPercent,
-        value: margemBrutaValor
+        value: margemBrutaValor,
+        netAfterCommissions: operationProfit.lucroLiquido,
+        netAfterCommissionsPercent: operationProfit.margemLiquidaPct,
       },
       demonstrativo: {
         nfValor: nfValorFinal,
@@ -1158,7 +1168,7 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         adicionalMaisSaldo: totalAdiantamentoESaldo,
       }
     };
-  }, [filteredShipments, taxFilteredShipments, taxAllShipmentsInRange, shipments, cargoMap, branches, users, stays]);
+  }, [filteredShipments, taxFilteredShipments, taxAllShipmentsInRange, shipments, cargos, cargoMap, clients, branches, users, stays]);
 
   const renderDrilldownBtn = (key: string, title: string, subtitle?: string) => {
     const count = calculated.breakdowns[key]?.length || 0;
@@ -1543,7 +1553,9 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
             </span>
           </div>
 
-          <span className="text-[10px] text-slate-400 text-center block mt-1">Margem Operacional</span>
+          <span className="text-[10px] text-slate-400 text-center block mt-1">
+            Margem s/ Comissões • Líq.: {formatCurrency(calculated.margemBruta.netAfterCommissions)}
+          </span>
         </div>
 
         {/* Card 3: Demonstrativo (Compacto) */}
